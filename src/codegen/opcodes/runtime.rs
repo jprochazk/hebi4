@@ -1,28 +1,10 @@
-#![allow(dead_code, unused_macros)] // may be used in output
-#![allow(unsafe_op_in_unsafe_fn)]
-
-struct Nop;
-
-#[repr(C)]
-pub struct JumpTable {
-    nop: Handler<Nop>,
-}
-
-#[derive(Clone, Copy)]
-#[repr(u8)]
-pub enum Opcode {
-    Nop = 0,
-}
-
-//file-start
-
 mod private {
     pub trait Sealed {}
 }
 
 use core::ptr::NonNull;
 
-use super::{Control, ValueRaw, VmState};
+use super::{Control, JumpTable, Opcode, ValueRaw, VmState};
 
 pub trait OperandPack: private::Sealed + Sized {}
 
@@ -78,7 +60,7 @@ impl u24 {
             panic!("value is out of bounds for u24");
         }
 
-        unsafe { Self::new_unchecked(v) }
+        Self(v)
     }
 
     #[inline]
@@ -138,11 +120,11 @@ impl TryFrom<usize> for u24 {
 
     #[inline]
     fn try_from(value: usize) -> Result<Self, Self::Error> {
-        if value > u24::MAX.zx() as usize {
+        if value > u24::MAX.zx() {
             return Err(());
         }
 
-        Ok(unsafe { u24::new_unchecked(value as u32) })
+        Ok(u24(value as u32))
     }
 }
 
@@ -152,9 +134,9 @@ impl TryFrom<usize> for u24 {
 pub struct i24(u24);
 
 impl i24 {
-    pub const MAX: i24 = i24(unsafe { u24::new_unchecked(16_777_215) });
+    pub const MAX: i24 = i24(u24(16_777_215));
     pub const MIN: i24 = i24(u24::ZERO);
-    pub const ZERO: i24 = i24(unsafe { u24::new_unchecked(8_388_608) });
+    pub const ZERO: i24 = i24(u24(8_388_608));
 
     const OFFSET: u32 = 8_388_608; // 2^23, which is i24::MAX + 1
 
@@ -164,7 +146,7 @@ impl i24 {
             panic!("value is out of bounds for i24");
         }
 
-        unsafe { Self::new_unchecked(v) }
+        Self(u24((v as u32).wrapping_add(Self::OFFSET)))
     }
 
     #[inline]
@@ -227,7 +209,7 @@ impl TryFrom<isize> for i24 {
             return Err(());
         }
 
-        Ok(unsafe { i24::new_unchecked(value as i32) })
+        Ok(i24(u24((value as i32 as u32).wrapping_add(Self::OFFSET))))
     }
 }
 
@@ -312,7 +294,7 @@ macro_rules! declare_operand_type {
         #[derive(Debug, Clone, Copy)]
         #[repr(transparent)]
         #[must_use = "unused operand"]
-        pub struct $name($ty);
+        pub struct $name(pub(super) $ty);
 
         impl $name {
             #[inline(always)]
@@ -426,7 +408,7 @@ declare_operand_types! {
 
 #[allow(non_snake_case)]
 #[inline(always)]
-const fn op_abc(op: Opcode, a: u8, b: u8, c: u8) -> Insn {
+pub(super) const fn op_abc(op: Opcode, a: u8, b: u8, c: u8) -> Insn {
     let mut v = 0u32;
     v |= op as u32;
     v |= (a as u32) << 8;
@@ -437,7 +419,7 @@ const fn op_abc(op: Opcode, a: u8, b: u8, c: u8) -> Insn {
 
 #[allow(non_snake_case)]
 #[inline(always)]
-const fn op_aB(op: Opcode, a: u8, B: u16) -> Insn {
+pub(super) const fn op_aB(op: Opcode, a: u8, B: u16) -> Insn {
     let mut v = 0u32;
     v |= op as u32;
     v |= (a as u32) << 8;
@@ -447,17 +429,17 @@ const fn op_aB(op: Opcode, a: u8, B: u16) -> Insn {
 
 #[allow(non_snake_case)]
 #[inline(always)]
-const fn op_aS(op: Opcode, a: u8, B: i16) -> Insn {
+pub(super) const fn op_aS(op: Opcode, a: u8, B: i16) -> Insn {
     let mut v = 0u32;
     v |= op as u32;
     v |= (a as u32) << 8;
-    v |= (B as u32) << 16;
+    v |= (B as u16 as u32) << 16;
     Insn(v)
 }
 
 #[allow(non_snake_case)]
 #[inline(always)]
-const fn op_A(op: Opcode, A: u24) -> Insn {
+pub(super) const fn op_A(op: Opcode, A: u24) -> Insn {
     let mut v = 0u32;
     v |= op as u32;
     v |= (A.0) << 8;
@@ -466,7 +448,7 @@ const fn op_A(op: Opcode, A: u24) -> Insn {
 
 #[allow(non_snake_case)]
 #[inline(always)]
-const fn op_S(op: Opcode, A: i24) -> Insn {
+pub(super) const fn op_S(op: Opcode, A: i24) -> Insn {
     let mut v = 0u32;
     v |= op as u32;
     v |= (A.0.0) << 8;
@@ -484,33 +466,31 @@ impl Opcode {
 impl Insn {
     #[inline(always)]
     pub fn op(self) -> Opcode {
-        unsafe { ::core::mem::transmute((self.0 & 0xFF) as u8) }
+        Opcode::from_u8((self.0 & 0xFF) as u8)
     }
 
     #[inline(always)]
-    fn a(self) -> u8 {
+    pub(super) fn a(self) -> u8 {
         ((self.0 >> 8) & 0xFF) as u8
     }
 
     #[inline(always)]
-    fn b(self) -> u8 {
+    pub(super) fn b(self) -> u8 {
         ((self.0 >> 16) & 0xFF) as u8
     }
 
     #[inline(always)]
-    fn c(self) -> u8 {
+    pub(super) fn c(self) -> u8 {
         (self.0 >> 24) as u8
     }
 
     #[inline(always)]
-    fn B(self) -> u16 {
+    pub(super) fn B(self) -> u16 {
         (self.0 >> 16) as u16
     }
 
     #[inline(always)]
-    fn A(self) -> u24 {
-        u24((self.0 >> 8) as u32)
+    pub(super) fn A(self) -> u24 {
+        u24(self.0 >> 8)
     }
 }
-
-// ...

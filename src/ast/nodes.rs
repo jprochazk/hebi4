@@ -759,11 +759,13 @@ impl PackedNode for Stmt {
     fn check_kind(kind: NodeKind) -> bool {
         kind >= NodeKind::Var && kind <= NodeKind::StmtExpr
     }
+
     #[inline]
     fn from_packed(v: Packed) -> Self {
         debug_assert!(Self::check_kind(v.kind()));
         Self(v)
     }
+
     #[inline]
     fn into_packed(self) -> Packed {
         self.0
@@ -787,11 +789,13 @@ impl PackedNode for Expr {
     fn check_kind(kind: NodeKind) -> bool {
         kind >= NodeKind::Range && kind <= NodeKind::Nil
     }
+
     #[inline]
     fn from_packed(v: Packed) -> Self {
         debug_assert!(Self::check_kind(v.kind()));
         Self(v)
     }
+
     #[inline]
     fn into_packed(self) -> Packed {
         self.0
@@ -827,11 +831,13 @@ impl PackedNode for Root {
     fn check_kind(kind: NodeKind) -> bool {
         kind == NodeKind::Root
     }
+
     #[inline]
     fn from_packed(v: Packed) -> Self {
         debug_assert!(Self::check_kind(v.kind()));
         Self(v)
     }
+
     #[inline]
     fn into_packed(self) -> Packed {
         self.0
@@ -843,11 +849,13 @@ impl PackedNode for Var {
     fn check_kind(kind: NodeKind) -> bool {
         kind == NodeKind::Var
     }
+
     #[inline]
     fn from_packed(v: Packed) -> Self {
         debug_assert!(Self::check_kind(v.kind()));
         Self(v)
     }
+
     #[inline]
     fn into_packed(self) -> Packed {
         self.0
@@ -859,11 +867,13 @@ impl PackedNode for Loop {
     fn check_kind(kind: NodeKind) -> bool {
         kind == NodeKind::Loop
     }
+
     #[inline]
     fn from_packed(v: Packed) -> Self {
         debug_assert!(Self::check_kind(v.kind()));
         Self(v)
     }
+
     #[inline]
     fn into_packed(self) -> Packed {
         self.0
@@ -875,11 +885,13 @@ impl PackedNode for While {
     fn check_kind(kind: NodeKind) -> bool {
         kind == NodeKind::While
     }
+
     #[inline]
     fn from_packed(v: Packed) -> Self {
         debug_assert!(Self::check_kind(v.kind()));
         Self(v)
     }
+
     #[inline]
     fn into_packed(self) -> Packed {
         self.0
@@ -891,11 +903,13 @@ impl PackedNode for ForIn {
     fn check_kind(kind: NodeKind) -> bool {
         kind == NodeKind::ForIn
     }
+
     #[inline]
     fn from_packed(v: Packed) -> Self {
         debug_assert!(Self::check_kind(v.kind()));
         Self(v)
     }
+
     #[inline]
     fn into_packed(self) -> Packed {
         self.0
@@ -907,11 +921,13 @@ impl PackedNode for FuncDecl {
     fn check_kind(kind: NodeKind) -> bool {
         kind == NodeKind::FuncDecl
     }
+
     #[inline]
     fn from_packed(v: Packed) -> Self {
         debug_assert!(Self::check_kind(v.kind()));
         Self(v)
     }
+
     #[inline]
     fn into_packed(self) -> Packed {
         self.0
@@ -923,11 +939,13 @@ impl PackedNode for Import {
     fn check_kind(kind: NodeKind) -> bool {
         kind == NodeKind::Import
     }
+
     #[inline]
     fn from_packed(v: Packed) -> Self {
         debug_assert!(Self::check_kind(v.kind()));
         Self(v)
     }
+
     #[inline]
     fn into_packed(self) -> Packed {
         self.0
@@ -939,11 +957,13 @@ impl PackedNode for ImportBare {
     fn check_kind(kind: NodeKind) -> bool {
         kind == NodeKind::ImportBare
     }
+
     #[inline]
     fn from_packed(v: Packed) -> Self {
         debug_assert!(Self::check_kind(v.kind()));
         Self(v)
     }
+
     #[inline]
     fn into_packed(self) -> Packed {
         self.0
@@ -955,11 +975,13 @@ impl PackedNode for StmtExpr {
     fn check_kind(kind: NodeKind) -> bool {
         kind == NodeKind::StmtExpr
     }
+
     #[inline]
     fn from_packed(v: Packed) -> Self {
         debug_assert!(Self::check_kind(v.kind()));
         Self(v)
     }
+
     #[inline]
     fn into_packed(self) -> Packed {
         self.0
@@ -971,11 +993,13 @@ impl PackedNode for Range {
     fn check_kind(kind: NodeKind) -> bool {
         kind == NodeKind::Range
     }
+
     #[inline]
     fn from_packed(v: Packed) -> Self {
         debug_assert!(Self::check_kind(v.kind()));
         Self(v)
     }
+
     #[inline]
     fn into_packed(self) -> Packed {
         self.0
@@ -987,11 +1011,13 @@ impl PackedNode for Return {
     fn check_kind(kind: NodeKind) -> bool {
         kind == NodeKind::Return
     }
+
     #[inline]
     fn from_packed(v: Packed) -> Self {
         debug_assert!(Self::check_kind(v.kind()));
         Self(v)
     }
+
     #[inline]
     fn into_packed(self) -> Packed {
         self.0
@@ -1003,11 +1029,13 @@ impl PackedNode for Break {
     fn check_kind(kind: NodeKind) -> bool {
         kind == NodeKind::Break
     }
+
     #[inline]
     fn from_packed(v: Packed) -> Self {
         debug_assert!(Self::check_kind(v.kind()));
         Self(v)
     }
+
     #[inline]
     fn into_packed(self) -> Packed {
         self.0
@@ -1019,11 +1047,13 @@ impl PackedNode for Continue {
     fn check_kind(kind: NodeKind) -> bool {
         kind == NodeKind::Continue
     }
+
     #[inline]
     fn from_packed(v: Packed) -> Self {
         debug_assert!(Self::check_kind(v.kind()));
         Self(v)
     }
+
     #[inline]
     fn into_packed(self) -> Packed {
         self.0
@@ -1035,11 +1065,13 @@ impl PackedNode for IfSimple {
     fn check_kind(kind: NodeKind) -> bool {
         kind == NodeKind::IfSimple
     }
+
     #[inline]
     fn from_packed(v: Packed) -> Self {
         debug_assert!(Self::check_kind(v.kind()));
         Self(v)
     }
+
     #[inline]
     fn into_packed(self) -> Packed {
         self.0
@@ -1051,11 +1083,13 @@ impl PackedNode for IfMulti {
     fn check_kind(kind: NodeKind) -> bool {
         kind == NodeKind::IfMulti
     }
+
     #[inline]
     fn from_packed(v: Packed) -> Self {
         debug_assert!(Self::check_kind(v.kind()));
         Self(v)
     }
+
     #[inline]
     fn into_packed(self) -> Packed {
         self.0
@@ -1067,11 +1101,13 @@ impl PackedNode for Block {
     fn check_kind(kind: NodeKind) -> bool {
         kind == NodeKind::Block
     }
+
     #[inline]
     fn from_packed(v: Packed) -> Self {
         debug_assert!(Self::check_kind(v.kind()));
         Self(v)
     }
+
     #[inline]
     fn into_packed(self) -> Packed {
         self.0
@@ -1083,11 +1119,13 @@ impl PackedNode for FuncAnon {
     fn check_kind(kind: NodeKind) -> bool {
         kind == NodeKind::FuncAnon
     }
+
     #[inline]
     fn from_packed(v: Packed) -> Self {
         debug_assert!(Self::check_kind(v.kind()));
         Self(v)
     }
+
     #[inline]
     fn into_packed(self) -> Packed {
         self.0
@@ -1099,11 +1137,13 @@ impl PackedNode for GetVar {
     fn check_kind(kind: NodeKind) -> bool {
         kind == NodeKind::GetVar
     }
+
     #[inline]
     fn from_packed(v: Packed) -> Self {
         debug_assert!(Self::check_kind(v.kind()));
         Self(v)
     }
+
     #[inline]
     fn into_packed(self) -> Packed {
         self.0
@@ -1115,11 +1155,13 @@ impl PackedNode for SetVar {
     fn check_kind(kind: NodeKind) -> bool {
         kind == NodeKind::SetVar
     }
+
     #[inline]
     fn from_packed(v: Packed) -> Self {
         debug_assert!(Self::check_kind(v.kind()));
         Self(v)
     }
+
     #[inline]
     fn into_packed(self) -> Packed {
         self.0
@@ -1131,11 +1173,13 @@ impl PackedNode for GetField {
     fn check_kind(kind: NodeKind) -> bool {
         kind == NodeKind::GetField
     }
+
     #[inline]
     fn from_packed(v: Packed) -> Self {
         debug_assert!(Self::check_kind(v.kind()));
         Self(v)
     }
+
     #[inline]
     fn into_packed(self) -> Packed {
         self.0
@@ -1147,11 +1191,13 @@ impl PackedNode for SetField {
     fn check_kind(kind: NodeKind) -> bool {
         kind == NodeKind::SetField
     }
+
     #[inline]
     fn from_packed(v: Packed) -> Self {
         debug_assert!(Self::check_kind(v.kind()));
         Self(v)
     }
+
     #[inline]
     fn into_packed(self) -> Packed {
         self.0
@@ -1163,11 +1209,13 @@ impl PackedNode for GetIndex {
     fn check_kind(kind: NodeKind) -> bool {
         kind == NodeKind::GetIndex
     }
+
     #[inline]
     fn from_packed(v: Packed) -> Self {
         debug_assert!(Self::check_kind(v.kind()));
         Self(v)
     }
+
     #[inline]
     fn into_packed(self) -> Packed {
         self.0
@@ -1179,11 +1227,13 @@ impl PackedNode for SetIndex {
     fn check_kind(kind: NodeKind) -> bool {
         kind == NodeKind::SetIndex
     }
+
     #[inline]
     fn from_packed(v: Packed) -> Self {
         debug_assert!(Self::check_kind(v.kind()));
         Self(v)
     }
+
     #[inline]
     fn into_packed(self) -> Packed {
         self.0
@@ -1195,11 +1245,13 @@ impl PackedNode for Call {
     fn check_kind(kind: NodeKind) -> bool {
         kind == NodeKind::Call
     }
+
     #[inline]
     fn from_packed(v: Packed) -> Self {
         debug_assert!(Self::check_kind(v.kind()));
         Self(v)
     }
+
     #[inline]
     fn into_packed(self) -> Packed {
         self.0
@@ -1211,11 +1263,13 @@ impl PackedNode for Infix {
     fn check_kind(kind: NodeKind) -> bool {
         kind == NodeKind::Infix
     }
+
     #[inline]
     fn from_packed(v: Packed) -> Self {
         debug_assert!(Self::check_kind(v.kind()));
         Self(v)
     }
+
     #[inline]
     fn into_packed(self) -> Packed {
         self.0
@@ -1227,11 +1281,13 @@ impl PackedNode for Prefix {
     fn check_kind(kind: NodeKind) -> bool {
         kind == NodeKind::Prefix
     }
+
     #[inline]
     fn from_packed(v: Packed) -> Self {
         debug_assert!(Self::check_kind(v.kind()));
         Self(v)
     }
+
     #[inline]
     fn into_packed(self) -> Packed {
         self.0
@@ -1243,11 +1299,13 @@ impl PackedNode for List {
     fn check_kind(kind: NodeKind) -> bool {
         kind == NodeKind::List
     }
+
     #[inline]
     fn from_packed(v: Packed) -> Self {
         debug_assert!(Self::check_kind(v.kind()));
         Self(v)
     }
+
     #[inline]
     fn into_packed(self) -> Packed {
         self.0
@@ -1259,11 +1317,13 @@ impl PackedNode for Table {
     fn check_kind(kind: NodeKind) -> bool {
         kind == NodeKind::Table
     }
+
     #[inline]
     fn from_packed(v: Packed) -> Self {
         debug_assert!(Self::check_kind(v.kind()));
         Self(v)
     }
+
     #[inline]
     fn into_packed(self) -> Packed {
         self.0
@@ -1275,11 +1335,13 @@ impl PackedNode for Int32 {
     fn check_kind(kind: NodeKind) -> bool {
         kind == NodeKind::Int32
     }
+
     #[inline]
     fn from_packed(v: Packed) -> Self {
         debug_assert!(Self::check_kind(v.kind()));
         Self(v)
     }
+
     #[inline]
     fn into_packed(self) -> Packed {
         self.0
@@ -1291,11 +1353,13 @@ impl PackedNode for Int64 {
     fn check_kind(kind: NodeKind) -> bool {
         kind == NodeKind::Int64
     }
+
     #[inline]
     fn from_packed(v: Packed) -> Self {
         debug_assert!(Self::check_kind(v.kind()));
         Self(v)
     }
+
     #[inline]
     fn into_packed(self) -> Packed {
         self.0
@@ -1307,11 +1371,13 @@ impl PackedNode for Float32 {
     fn check_kind(kind: NodeKind) -> bool {
         kind == NodeKind::Float32
     }
+
     #[inline]
     fn from_packed(v: Packed) -> Self {
         debug_assert!(Self::check_kind(v.kind()));
         Self(v)
     }
+
     #[inline]
     fn into_packed(self) -> Packed {
         self.0
@@ -1323,11 +1389,13 @@ impl PackedNode for Float64 {
     fn check_kind(kind: NodeKind) -> bool {
         kind == NodeKind::Float64
     }
+
     #[inline]
     fn from_packed(v: Packed) -> Self {
         debug_assert!(Self::check_kind(v.kind()));
         Self(v)
     }
+
     #[inline]
     fn into_packed(self) -> Packed {
         self.0
@@ -1339,11 +1407,13 @@ impl PackedNode for Bool {
     fn check_kind(kind: NodeKind) -> bool {
         kind == NodeKind::Bool
     }
+
     #[inline]
     fn from_packed(v: Packed) -> Self {
         debug_assert!(Self::check_kind(v.kind()));
         Self(v)
     }
+
     #[inline]
     fn into_packed(self) -> Packed {
         self.0
@@ -1355,11 +1425,13 @@ impl PackedNode for Str {
     fn check_kind(kind: NodeKind) -> bool {
         kind == NodeKind::Str
     }
+
     #[inline]
     fn from_packed(v: Packed) -> Self {
         debug_assert!(Self::check_kind(v.kind()));
         Self(v)
     }
+
     #[inline]
     fn into_packed(self) -> Packed {
         self.0
@@ -1371,11 +1443,13 @@ impl PackedNode for Nil {
     fn check_kind(kind: NodeKind) -> bool {
         kind == NodeKind::Nil
     }
+
     #[inline]
     fn from_packed(v: Packed) -> Self {
         debug_assert!(Self::check_kind(v.kind()));
         Self(v)
     }
+
     #[inline]
     fn into_packed(self) -> Packed {
         self.0
@@ -1387,11 +1461,13 @@ impl PackedNode for ImportItem {
     fn check_kind(kind: NodeKind) -> bool {
         kind == NodeKind::ImportItem
     }
+
     #[inline]
     fn from_packed(v: Packed) -> Self {
         debug_assert!(Self::check_kind(v.kind()));
         Self(v)
     }
+
     #[inline]
     fn into_packed(self) -> Packed {
         self.0
@@ -1403,11 +1479,13 @@ impl PackedNode for Branch {
     fn check_kind(kind: NodeKind) -> bool {
         kind == NodeKind::Branch
     }
+
     #[inline]
     fn from_packed(v: Packed) -> Self {
         debug_assert!(Self::check_kind(v.kind()));
         Self(v)
     }
+
     #[inline]
     fn into_packed(self) -> Packed {
         self.0
@@ -1419,11 +1497,13 @@ impl PackedNode for TableEntry {
     fn check_kind(kind: NodeKind) -> bool {
         kind == NodeKind::TableEntry
     }
+
     #[inline]
     fn from_packed(v: Packed) -> Self {
         debug_assert!(Self::check_kind(v.kind()));
         Self(v)
     }
+
     #[inline]
     fn into_packed(self) -> Packed {
         self.0
@@ -1435,11 +1515,13 @@ impl PackedNode for Ident {
     fn check_kind(kind: NodeKind) -> bool {
         kind == NodeKind::Ident
     }
+
     #[inline]
     fn from_packed(v: Packed) -> Self {
         debug_assert!(Self::check_kind(v.kind()));
         Self(v)
     }
+
     #[inline]
     fn into_packed(self) -> Packed {
         self.0
@@ -2060,7 +2142,6 @@ impl TryFrom<Expr> for Nil {
 
 pub mod spanned {
     use super::{Opt, Spanned};
-
     pub struct Root<'a> {
         pub body: &'a [Spanned<super::Stmt>],
     }
@@ -2116,9 +2197,7 @@ pub mod spanned {
     }
 
     pub struct Break {}
-
     pub struct Continue {}
-
     pub struct IfSimple<'a> {
         pub cond: Spanned<super::Expr>,
         pub tail: Spanned<Opt<super::Block>>,
@@ -2221,7 +2300,6 @@ pub mod spanned {
     }
 
     pub struct Nil {}
-
     pub struct ImportItem {
         pub name: Spanned<super::Ident>,
         pub alias: Spanned<Opt<super::Ident>>,
