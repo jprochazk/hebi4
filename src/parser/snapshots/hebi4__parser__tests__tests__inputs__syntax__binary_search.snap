@@ -237,14 +237,13 @@ Root(
                     ),
                     StmtExpr(
                         Return(
-                            None,
-                        ),
-                    ),
-                    StmtExpr(
-                        Prefix(
-                            Minus,
-                            Int32(
-                                1,
+                            Some(
+                                Prefix(
+                                    Minus,
+                                    Int32(
+                                        1,
+                                    ),
+                                ),
                             ),
                         ),
                     ),

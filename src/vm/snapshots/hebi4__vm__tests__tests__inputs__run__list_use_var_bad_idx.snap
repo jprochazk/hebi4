@@ -12,7 +12,7 @@ v[k]
 ERROR
 value is not a valid array index
 4 |  v[k]
-  |   ^^^
+  |  ^^^^
 
 
 DISASM:

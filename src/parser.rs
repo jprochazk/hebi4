@@ -834,7 +834,8 @@ fn ident_from_lexeme_span(p: &mut State, lexeme: &str, span: Span) -> Spanned<as
 }
 
 fn parse_expr_index(p: &mut State, buf: &Bump, parent: Spanned<Expr>) -> Result<Spanned<Expr>> {
-    let node = p.open_at(t!["["])?;
+    let node = p.open_extend(parent.span);
+    p.must(t!["["])?;
 
     let key = parse_expr(p, buf)?;
     p.must(t!["]"])?;
@@ -843,7 +844,8 @@ fn parse_expr_index(p: &mut State, buf: &Bump, parent: Spanned<Expr>) -> Result<
 }
 
 fn parse_expr_field(p: &mut State, buf: &Bump, parent: Spanned<Expr>) -> Result<Spanned<Expr>> {
-    let node = p.open_at(t![.])?;
+    let node = p.open_extend(parent.span);
+    p.must(t![.])?;
 
     let key = parse_ident(p, buf)?;
 
@@ -1135,6 +1137,8 @@ fn can_begin_expr(p: &mut State) -> bool {
             | t![break]
             | t![continue]
             | t![if]
+            | t![-]
+            | t![not]
             | t!["("]
             | t!["["]
             | t!["{"]

@@ -11,7 +11,7 @@ v["a"]
 ERROR
 not a table
 3 |  v["a"]
-  |   ^^^^^
+  |  ^^^^^^
 
 
 DISASM:

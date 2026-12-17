@@ -11,7 +11,7 @@ v[0]
 ERROR
 not a list
 3 |  v[0]
-  |   ^^^
+  |  ^^^^
 
 
 DISASM:

@@ -12,7 +12,7 @@ v[k]
 ERROR
 this value cannot be indexed
 4 |  v[k]
-  |   ^^^
+  |  ^^^^
 
 
 DISASM:
