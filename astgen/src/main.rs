@@ -39,7 +39,9 @@
 
 use std::{collections::BTreeMap, path::Path, str::FromStr};
 
-use heck::AsPascalCase;
+use heck::ToPascalCase;
+use proc_macro2::{Ident, Literal, Span, TokenStream};
+use quote::{format_ident, quote};
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).take(2).collect();
@@ -185,177 +187,61 @@ struct Field<'a> {
     tail: bool,
 }
 
-struct WrapTy<T>(&'static str, T);
-
-impl<T: std::fmt::Display> std::fmt::Display for WrapTy<T> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}<{}>", self.0, self.1)
-    }
-}
-
-trait WrapTyExt<T>: Sized {
-    fn wrap_ty(self, ty: &'static str) -> WrapTy<Self>;
-}
-
-impl<T: std::fmt::Display> WrapTyExt<T> for T {
-    fn wrap_ty(self, ty: &'static str) -> WrapTy<Self> {
-        WrapTy(ty, self)
-    }
-}
-
-struct PrefixTy<T>(&'static str, T);
-
-impl<T: std::fmt::Display> std::fmt::Display for PrefixTy<T> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}{}", self.0, self.1)
-    }
-}
-
-trait PrefixTyExt<T>: Sized {
-    fn prefix_ty(self, ty: &'static str) -> PrefixTy<Self>;
-}
-
-impl<T: std::fmt::Display> PrefixTyExt<T> for T {
-    fn prefix_ty(self, ty: &'static str) -> PrefixTy<Self> {
-        PrefixTy(ty, self)
-    }
-}
-
-struct WrapTail<T>(T);
-
-impl<T: std::fmt::Display> std::fmt::Display for WrapTail<T> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "[{}]", self.0)
-    }
-}
-
-struct MaybePascalCase<T>(T, bool);
-
-impl<T: AsRef<str>> std::fmt::Display for MaybePascalCase<T> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        if self.1 {
-            write!(f, "{}", AsPascalCase(&self.0))
-        } else {
-            write!(f, "{}", self.0.as_ref())
-        }
-    }
-}
-
-pub struct Join<Iter, Sep>
-where
-    Iter: Iterator,
-{
-    iter: Iter,
-    sep: Sep,
-}
-
-impl<Iter, Sep> std::fmt::Display for Join<Iter, Sep>
-where
-    Iter: Iterator + Clone,
-    <Iter as Iterator>::Item: std::fmt::Display,
-    Sep: std::fmt::Display,
-{
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let mut iter = self.iter.clone().peekable();
-        while let Some(item) = iter.next() {
-            write!(f, "{item}")?;
-            if iter.peek().is_some() {
-                write!(f, "{}", self.sep)?;
-            }
-        }
-        Ok(())
-    }
-}
-
-pub trait JoinIter: Sized + Iterator {
-    fn join<Sep>(self, sep: Sep) -> Join<Self, Sep>;
-}
-
-impl<Iter> JoinIter for Iter
-where
-    Iter: Sized + Iterator + Clone,
-{
-    fn join<Sep>(self, sep: Sep) -> Join<Self, Sep> {
-        Join { iter: self, sep }
-    }
-}
-
-enum Either<A, B> {
-    A(A),
-    B(B),
-}
-
-impl<A: std::fmt::Display, B: std::fmt::Display> std::fmt::Display for Either<A, B> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Either::A(a) => std::fmt::Display::fmt(a, f),
-            Either::B(b) => std::fmt::Display::fmt(b, f),
-        }
-    }
+fn is_builtin_ty(v: &str) -> bool {
+    matches!(v, "u32" | "i32" | "f32" | "bool")
 }
 
 fn is_lowercase_ty(v: &str) -> bool {
-    match v {
-        "u56" => true,
-        "u32" => true,
-        "i32" => true,
-        "u24" => true,
-        "f32" => true,
-        "bool" => true,
-        _ => false,
+    matches!(v, "u56" | "u32" | "i32" | "u24" | "f32" | "bool")
+}
+
+fn ident(name: &str) -> Ident {
+    Ident::new(name, Span::call_site())
+}
+
+fn pascal_ident(name: &str) -> Ident {
+    Ident::new(&name.to_pascal_case(), Span::call_site())
+}
+
+fn type_path(ty: &str, super_: bool) -> TokenStream {
+    let ty_ident = if is_lowercase_ty(ty) {
+        ident(ty)
+    } else {
+        pascal_ident(ty)
+    };
+    if super_ && !is_builtin_ty(ty) {
+        quote! { super::#ty_ident }
+    } else {
+        quote! { #ty_ident }
     }
 }
 
-fn is_builtin_ty(v: &str) -> bool {
-    match v {
-        "u32" => true,
-        "i32" => true,
-        "f32" => true,
-        "bool" => true,
-        _ => false,
-    }
-}
-
-impl<'a> Field<'a> {
-    #[inline]
-    fn resolved_ty<'d>(&'d self, super_: bool) -> impl std::fmt::Display + 'd {
-        if self.opt && self.tail {
-            panic!("a type cannot be optional and tail at the same time");
-        }
-
-        let ty = MaybePascalCase(self.ty, !is_lowercase_ty(self.ty));
-        let ty = if super_ && !is_builtin_ty(self.ty) {
-            Either::A(ty.prefix_ty("super::"))
-        } else {
-            Either::B(ty)
-        };
+impl Field<'_> {
+    fn resolved_ty(&self, super_: bool) -> TokenStream {
+        assert!(
+            !(self.opt && self.tail),
+            "a type cannot be optional and tail at the same time"
+        );
+        let ty = type_path(self.ty, super_);
         if self.opt {
-            Either::A(ty.wrap_ty("Opt"))
-        } else if self.tail {
-            Either::B(Either::A(WrapTail(ty)))
+            quote! { Opt<#ty> }
         } else {
-            Either::B(Either::B(ty))
+            ty
         }
     }
 
-    #[inline]
-    fn resolved_ty_spanned<'d>(&'d self, super_: bool) -> impl std::fmt::Display + 'd {
-        if self.opt && self.tail {
-            panic!("a type cannot be optional and tail at the same time");
-        }
-
-        let ty = MaybePascalCase(self.ty, !is_lowercase_ty(self.ty));
-        let ty = if super_ {
-            Either::A(ty.prefix_ty("super::"))
-        } else {
-            Either::B(ty)
-        };
+    fn resolved_ty_spanned(&self) -> TokenStream {
+        assert!(
+            !(self.opt && self.tail),
+            "a type cannot be optional and tail at the same time"
+        );
+        let ty = type_path(self.ty, true);
         if self.opt {
-            Either::A(ty.wrap_ty("Opt").wrap_ty("Spanned"))
+            quote! { Spanned<Opt<#ty>> }
         } else if self.tail {
-            Either::B(Either::A(WrapTail(ty.wrap_ty("Spanned"))))
+            quote! { &'a [Spanned<#ty>] }
         } else {
-            Either::B(Either::B(ty.wrap_ty("Spanned")))
+            quote! { Spanned<#ty> }
         }
     }
 }
@@ -368,14 +254,8 @@ struct Inline<'a> {
 }
 
 impl Inline<'_> {
-    #[inline]
-    fn resolved_ty<'d>(&'d self, super_: bool) -> impl std::fmt::Display + 'd {
-        let ty = MaybePascalCase(self.ty, !is_lowercase_ty(self.ty));
-        if super_ && !is_builtin_ty(self.ty) {
-            Either::A(ty.prefix_ty("super::"))
-        } else {
-            Either::B(ty)
-        }
+    fn resolved_ty(&self, super_: bool) -> TokenStream {
+        type_path(self.ty, super_)
     }
 }
 
@@ -671,1006 +551,757 @@ fn assign_tag_numbers(nodes: &mut Nodes<'_>) {
     }
 }
 
-use std::fmt::Write as _;
-
-/// Emit a line
-macro_rules! ln {
-    ($f:ident, $($tt:tt)*) => (writeln!($f, $($tt)*).unwrap());
-    ($f:ident) => (writeln!($f).unwrap());
-}
-
-/// Emit multi-line string
-macro_rules! ml {
-    ($f:ident, $($tt:tt)*) => (indoc::writedoc!($f, $($tt)*).unwrap());
+fn push_item(items: &mut Vec<String>, tokens: TokenStream) {
+    items.push(tokens.to_string());
 }
 
 fn emit_nodes(nodes: Nodes<'_>) -> String {
-    let mut out = String::new();
+    let mut items = Vec::new();
 
-    emit_prelude(&mut out);
-    emit_runtime(&mut out);
-    emit_nodekind_enum(&nodes, &mut out);
-    emit_category_kind_enums(&nodes, &mut out);
-    emit_packed_wrappers(&nodes, &mut out);
-    emit_node_parts(&nodes, &mut out);
-    emit_pack_impls(&nodes, &mut out);
-    emit_field_getters(&nodes, &mut out);
-    // emit_unpack_impls(&nodes, &mut out);
-    emit_span_getters(&nodes, &mut out);
-    // emit_visitor(&nodes, &mut out);
-    emit_debug_impls(&nodes, &mut out);
+    emit_prelude(&mut items);
+    emit_nodekind_enum(&nodes, &mut items);
+    emit_category_kind_enums(&nodes, &mut items);
+    emit_packed_wrappers(&nodes, &mut items);
+    emit_node_parts(&nodes, &mut items);
+    emit_pack_impls(&nodes, &mut items);
+    emit_field_getters(&nodes, &mut items);
+    emit_span_getters(&nodes, &mut items);
+    emit_debug_impls(&nodes, &mut items);
 
+    let mut out = String::from(
+        "// Generated by astgen. DO NOT EDIT\n//\n// See `astgen/src/main.rs` and `src/ast/runtime.rs`\n\n",
+    );
+    out.push_str(&items.join("\n\n"));
+    out.push('\n');
     out
 }
 
-fn emit_runtime(out: &mut String) {
-    let runtime = include_str!("./runtime.rs");
-
-    let file_start_marker = "//file-start";
-    let runtime = runtime
-        .find(file_start_marker)
-        .map(|i| &runtime[i + file_start_marker.len()..])
-        .unwrap_or(runtime);
-
-    out.push_str(runtime);
+fn emit_prelude(out: &mut Vec<String>) {
+    push_item(out, quote! { #![allow(dead_code, unused_variables)] });
+    push_item(out, quote! { use std::marker::PhantomData; });
+    push_item(
+        out,
+        quote! {
+            use super::{
+                AssignOp, Ast, DebugIter, FloatId, FromU56, IdentId, InfixOp, IntId, IntoU56,
+                Node, NodeCastError, NodeList, Opt, Pack, Packed, PackedNode, PrefixOp, RangeKind,
+                StrId, ValueNode, u24, u56,
+            };
+        },
+    );
+    push_item(out, quote! { use crate::span::{Span, Spanned}; });
 }
 
-fn emit_prelude(out: &mut String) {
-    ml!(
+fn emit_nodekind_enum(nodes: &Nodes<'_>, out: &mut Vec<String>) {
+    let variants = nodes.in_order().map(|node| {
+        let name = pascal_ident(node.name);
+        let tag = Literal::u8_unsuffixed(node.tag_n);
+        quote! { #name = #tag }
+    });
+    push_item(
         out,
-        "
-        // Generated by astgen. DO NOT EDIT
-        //
-        // See `astgen/src/main.rs` and `astgen/src/runtime.rs`
-        #![allow(dead_code, unused_variables)]
+        quote! {
+            #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+            #[repr(u8)]
+            pub enum NodeKind {
+                #(#variants,)*
+                None = 255,
+            }
+        },
+    );
 
-        use super::{{
-            Ast,
-            IdentId, StrId, IntId, FloatId,
-            AssignOp, InfixOp, PrefixOp, RangeKind,
-        }};
-        use crate::span::{{Spanned, Span}};
-        ",
+    let from_arms = nodes.in_order().map(|node| {
+        let name = pascal_ident(node.name);
+        let tag = Literal::u8_unsuffixed(node.tag_n);
+        quote! { #tag => Self::#name }
+    });
+    push_item(
+        out,
+        quote! {
+            impl NodeKind {
+                #[inline]
+                pub(super) fn from_u8(raw: u8) -> Self {
+                    match raw {
+                        #(#from_arms,)*
+                        255 => Self::None,
+                        other => unreachable!("invalid NodeKind tag: {other}"),
+                    }
+                }
+            }
+        },
     );
 }
 
-fn emit_nodekind_enum(nodes: &Nodes, out: &mut String) {
-    ln!(
-        out,
-        "#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]"
-    );
-    ln!(out, "#[repr(u8)]");
-    ln!(out, "pub enum NodeKind {{");
-    for node in nodes.in_order() {
-        let name = AsPascalCase(node.name);
-        let n = node.tag_n;
-        ln!(out, "    {name} = {n},");
-    }
-    ln!(out, "    None = 255,");
-    ln!(out, "}}\n");
-    ln!(out, "impl NodeKind {{");
-    ln!(
-        out,
-        "    const fn all() -> &'static [(&'static str, u8)] {{"
-    );
-    ln!(out, "        &[");
-    for node in nodes.in_order() {
-        let name = AsPascalCase(node.name);
-        let n = node.tag_n;
-        ln!(out, "    (\"{name}\", {n}),");
-    }
-    ln!(out, "    (\"None\", 255),");
-    ln!(out, "        ]");
-    ln!(out, "    }}");
-    ln!(out, "}}\n");
-}
-
-fn emit_category_kind_enums(nodes: &Nodes, out: &mut String) {
+fn emit_category_kind_enums(nodes: &Nodes<'_>, out: &mut Vec<String>) {
     // note: intentionally leaving out `data`
     for (category_name, members) in [("stmt", &nodes.stmts), ("expr", &nodes.exprs)] {
-        let category_name = AsPascalCase(category_name);
-        ln!(out, "#[repr(u8)]");
-        ln!(out, "pub enum {category_name}Kind<'a> {{");
-        for node in members.iter().copied() {
-            let node = &nodes.flat[node.0];
-            let name = AsPascalCase(node.name);
-            ln!(
-                out,
-                "    {name}(Node<'a, {name}>) = NodeKind::{name} as u8,"
-            );
-        }
-        ln!(out, "}}\n");
-        ml!(
+        let category_ident = pascal_ident(category_name);
+        let kind_enum = format_ident!("{category_ident}Kind");
+
+        let variants = members.iter().map(|&id| {
+            let name = pascal_ident(nodes.flat[id.0].name);
+            quote! { #name(Node<'a, #name>) = NodeKind::#name as u8 }
+        });
+        push_item(
             out,
-            "
-            impl<'a> Node<'a, {category_name}> {{
-                #[inline]
-                pub fn kind(&self) -> {category_name}Kind<'a> {{
-                    let node: {category_name} = self.node;
-                    match node.0.kind() {{
-                        {kinds}
-                        // SAFETY: guaranteed to be a valid `Stmt`
-                        _ => unsafe {{ std::hint::unreachable_unchecked() }}
-                    }}
-                }}
-            }}
-            ",
-            kinds = members
-                .iter()
-                .map(|&id| &nodes.flat[id.0])
-                .map(|node| {
-                    let name = AsPascalCase(node.name);
-                    format!(
-                        "NodeKind::{name} => {category_name}Kind::{name}(Node {{ ast: self.ast, node: unsafe {{ *{name}::from_packed(&node.0) }} }}),"
-                    )
+            quote! {
+                #[repr(u8)]
+                pub enum #kind_enum<'a> {
+                    #(#variants,)*
+                }
+            },
+        );
+
+        let arms = members.iter().map(|&id| {
+            let name = pascal_ident(nodes.flat[id.0].name);
+            quote! {
+                NodeKind::#name => #kind_enum::#name(Node {
+                    ast: self.ast,
+                    node: #name::from_packed(self.node.0),
                 })
-                .join('\n')
+            }
+        });
+        push_item(
+            out,
+            quote! {
+                impl<'a> Node<'a, #category_ident> {
+                    #[inline]
+                    pub fn kind(&self) -> #kind_enum<'a> {
+                        match self.node.0.kind() {
+                            #(#arms,)*
+                            other => unreachable!("invalid {} kind: {other:?}", stringify!(#category_ident)),
+                        }
+                    }
+                }
+            },
         );
     }
 }
 
-fn emit_packed_wrappers(nodes: &Nodes, out: &mut String) {
+fn emit_packed_wrappers(nodes: &Nodes<'_>, out: &mut Vec<String>) {
     // note: intentionally leaving out `data`
     let things = ["stmt", "expr"]
         .iter()
         .copied()
-        .chain(nodes.in_order().map(|node| node.name))
-        .map(AsPascalCase);
+        .chain(nodes.in_order().map(|node| node.name));
     for name in things {
-        ml!(
+        let ty = pascal_ident(name);
+        push_item(
             out,
-            "
-            #[derive(Clone, Copy)]
-            #[repr(transparent)]
-            pub struct {name}(Packed);
-
-            impl Sealed for {name} {{}}
-
-            impl From<{name}> for Packed {{
-                #[inline]
-                fn from(v: {name}) -> Self {{
-                    v.0
-                }}
-            }}\n
-        "
+            quote! {
+                #[derive(Clone, Copy)]
+                #[repr(transparent)]
+                pub struct #ty(pub(super) Packed);
+            },
+        );
+        push_item(
+            out,
+            quote! {
+                impl From<#ty> for Packed {
+                    #[inline]
+                    fn from(v: #ty) -> Self {
+                        v.0
+                    }
+                }
+            },
         );
     }
 
     for (category, ids) in [("stmt", &nodes.stmts), ("expr", &nodes.exprs)] {
-        let name = AsPascalCase(category);
-        let range_start = AsPascalCase(nodes.flat[ids[0].0].name);
-        let range_end = AsPascalCase(nodes.flat[ids[ids.len() - 1].0].name);
-        ml!(
+        let name = pascal_ident(category);
+        let range_start = pascal_ident(nodes.flat[ids[0].0].name);
+        let range_end = pascal_ident(nodes.flat[ids[ids.len() - 1].0].name);
+        push_item(
             out,
-            "
-            /// SAFETY: `self` is a transparent wrapper over `Packed`.
-            unsafe impl PackedAbi for {name} {{
-                #[inline]
-                fn check_kind(kind: NodeKind) -> bool {{
-                    kind >= NodeKind::{range_start} && kind <= NodeKind::{range_end}
-                }}
-            }}
+            quote! {
+                impl PackedNode for #name {
+                    #[inline]
+                    fn check_kind(kind: NodeKind) -> bool {
+                        kind >= NodeKind::#range_start && kind <= NodeKind::#range_end
+                    }
 
-            impl TryFrom<Packed> for {name} {{
-                type Error = ();
+                    #[inline]
+                    fn from_packed(v: Packed) -> Self {
+                        debug_assert!(Self::check_kind(v.kind()));
+                        Self(v)
+                    }
 
-                #[inline]
-                fn try_from(v: Packed) -> Result<Self, Self::Error> {{
-                    if <Self as PackedAbi>::check_kind(v.kind()) {{
-                        Ok(Self(v))
-                    }} else {{
-                        Err(())
-                    }}
-                }}
-            }}
-            "
+                    #[inline]
+                    fn into_packed(self) -> Packed {
+                        self.0
+                    }
+                }
+            },
+        );
+        push_item(
+            out,
+            quote! {
+                impl TryFrom<Packed> for #name {
+                    type Error = ();
+
+                    #[inline]
+                    fn try_from(v: Packed) -> Result<Self, Self::Error> {
+                        if Self::check_kind(v.kind()) {
+                            Ok(Self(v))
+                        } else {
+                            Err(())
+                        }
+                    }
+                }
+            },
         );
     }
 
-    ml!(
+    push_item(
         out,
-        "
-        impl TryFrom<Packed> for Root {{
-            type Error = ();
+        quote! {
+            impl TryFrom<Packed> for Root {
+                type Error = ();
 
-            #[inline]
-            fn try_from(v: Packed) -> Result<Self, Self::Error> {{
-                if <Self as PackedAbi>::check_kind(v.kind()) {{
-                    Ok(Self(v))
-                }} else {{
-                    Err(())
-                }}
-            }}
-        }}
-        "
+                #[inline]
+                fn try_from(v: Packed) -> Result<Self, Self::Error> {
+                    if Self::check_kind(v.kind()) {
+                        Ok(Self(v))
+                    } else {
+                        Err(())
+                    }
+                }
+            }
+        },
     );
 
     for node in nodes.in_order() {
-        let name = AsPascalCase(node.name);
-        ml!(
+        let name = pascal_ident(node.name);
+        push_item(
             out,
-            "
-            /// SAFETY: `self` is a transparent wrapper over `Packed`.
-            unsafe impl PackedAbi for {name} {{
-                #[inline]
-                fn check_kind(kind: NodeKind) -> bool {{
-                    kind == NodeKind::{name}
-                }}
-            }}\n
-            "
+            quote! {
+                impl PackedNode for #name {
+                    #[inline]
+                    fn check_kind(kind: NodeKind) -> bool {
+                        kind == NodeKind::#name
+                    }
+
+                    #[inline]
+                    fn from_packed(v: Packed) -> Self {
+                        debug_assert!(Self::check_kind(v.kind()));
+                        Self(v)
+                    }
+
+                    #[inline]
+                    fn into_packed(self) -> Packed {
+                        self.0
+                    }
+                }
+            },
         );
     }
 
     for node in nodes.stmts() {
-        let name = AsPascalCase(node.name);
-        ml!(
-            out,
-            "
-            impl From<{name}> for Stmt {{
-                #[inline]
-                fn from(v: {name}) -> Self {{
-                    Stmt(v.0)
-                }}
-            }}
-
-            impl TryFrom<Stmt> for {name} {{
-                type Error = NodeCastError;
-                #[inline]
-                fn try_from(v: Stmt) -> Result<Self, Self::Error> {{
-                    if !matches!(v.0.kind(), NodeKind::{name}) {{
-                        return Err(NodeCastError);
-                    }}
-
-                    Ok(Self(v.0))
-                }}
-            }}\n
-            "
-        );
+        emit_category_casts(node, "Stmt", out);
     }
 
     for node in nodes.exprs() {
-        let name = AsPascalCase(node.name);
-        ml!(
-            out,
-            "
-            impl From<{name}> for Expr {{
-                #[inline]
-                fn from(v: {name}) -> Self {{
-                    Expr(v.0)
-                }}
-            }}
+        emit_category_casts(node, "Expr", out);
+    }
+}
 
-            impl TryFrom<Expr> for {name} {{
-                type Error = NodeCastError;
+fn emit_category_casts(node: &Node<'_>, category: &str, out: &mut Vec<String>) {
+    let name = pascal_ident(node.name);
+    let category = ident(category);
+    push_item(
+        out,
+        quote! {
+            impl From<#name> for #category {
                 #[inline]
-                fn try_from(v: Expr) -> Result<Self, Self::Error> {{
-                    if !matches!(v.0.kind(), NodeKind::{name}) {{
+                fn from(v: #name) -> Self {
+                    #category(v.0)
+                }
+            }
+        },
+    );
+    push_item(
+        out,
+        quote! {
+            impl TryFrom<#category> for #name {
+                type Error = NodeCastError;
+
+                #[inline]
+                fn try_from(v: #category) -> Result<Self, Self::Error> {
+                    if !matches!(v.0.kind(), NodeKind::#name) {
                         return Err(NodeCastError);
-                    }}
+                    }
 
                     Ok(Self(v.0))
-                }}
-            }}\n
-            "
-        );
-    }
+                }
+            }
+        },
+    );
 }
 
-fn emit_node_parts(nodes: &Nodes, out: &mut String) {
-    ln!(out, "pub mod spanned {{ use super::{{Spanned, Opt}};");
+fn emit_node_parts(nodes: &Nodes<'_>, out: &mut Vec<String>) {
+    let mut structs = Vec::new();
     for node in nodes.in_order() {
-        let name = AsPascalCase(node.name);
-        let lifetime = if node.has_tail() { "<'a>" } else { "" };
-        ln!(out, "pub struct {name}{lifetime} {{");
+        let name = pascal_ident(node.name);
+        let generics = node.has_tail().then(|| quote! { <'a> });
+        let mut fields = Vec::new();
+
         match &node.kind {
             NodeKind::Empty => {}
-            NodeKind::FixedArity { fields, inline } => {
-                for field in fields {
-                    ln!(
-                        out,
-                        "    pub {}: {},",
-                        field.name,
-                        field.resolved_ty_spanned(true)
-                    );
+            NodeKind::FixedArity {
+                fields: node_fields,
+                inline,
+            } => {
+                for field in node_fields {
+                    let fname = ident(field.name);
+                    let fty = field.resolved_ty_spanned();
+                    fields.push(quote! { pub #fname: #fty });
                 }
                 if let Some(inline) = inline {
-                    ln!(
-                        out,
-                        "    pub {}: {},",
-                        inline.name,
-                        inline.resolved_ty(true)
-                    );
+                    let iname = ident(inline.name);
+                    let ity = inline.resolved_ty(true);
+                    fields.push(quote! { pub #iname: #ity });
                 }
             }
             NodeKind::VariableArity { tail } => {
-                ln!(
-                    out,
-                    "    pub {}: &'a {},",
-                    tail.name,
-                    tail.resolved_ty_spanned(true),
-                );
+                let tname = ident(tail.name);
+                let tty = tail.resolved_ty_spanned();
+                fields.push(quote! { pub #tname: #tty });
             }
-            NodeKind::MixedArity { fields, tail } => {
-                for field in fields {
-                    ln!(
-                        out,
-                        "    pub {}: {},",
-                        field.name,
-                        field.resolved_ty_spanned(true),
-                    );
+            NodeKind::MixedArity {
+                fields: node_fields,
+                tail,
+            } => {
+                for field in node_fields {
+                    let fname = ident(field.name);
+                    let fty = field.resolved_ty_spanned();
+                    fields.push(quote! { pub #fname: #fty });
                 }
-                ln!(
-                    out,
-                    "    pub {}: &'a {},",
-                    tail.name,
-                    tail.resolved_ty_spanned(true),
-                );
+                let tname = ident(tail.name);
+                let tty = tail.resolved_ty_spanned();
+                fields.push(quote! { pub #tname: #tty });
             }
             NodeKind::InlineValue { inline } => {
-                ln!(
-                    out,
-                    "    pub {}: {},",
-                    inline.name,
-                    inline.resolved_ty(true)
-                );
+                let iname = ident(inline.name);
+                let ity = inline.resolved_ty(true);
+                fields.push(quote! { pub #iname: #ity });
             }
         }
-        ln!(out, "}}");
+
+        push_item(
+            &mut structs,
+            quote! {
+                pub struct #name #generics {
+                    #(#fields,)*
+                }
+            },
+        );
     }
-    ln!(out, "}}\n");
+
+    out.push(format!(
+        "pub mod spanned {{\nuse super::{{Opt, Spanned}};\n\n{}\n}}",
+        structs.join("\n\n")
+    ));
 }
 
-fn emit_pack_impls(nodes: &Nodes, out: &mut String) {
+fn emit_pack_impls(nodes: &Nodes<'_>, out: &mut Vec<String>) {
     for node in nodes.in_order() {
-        let name = AsPascalCase(node.name);
-        let lifetime = if node.has_tail() { "<'a>" } else { "" };
-        ml!(
-            out,
-            "
-            impl{lifetime} Pack for spanned::{name}{lifetime} {{        
-                type Node = {name};
+        let name = pascal_ident(node.name);
+        let generics = node.has_tail().then(|| quote! { <'a> });
 
-                #[inline]
-                fn pack(self, ast: &mut Ast) -> Self::Node {{
-            "
-        );
-        match &node.kind {
-            NodeKind::Empty => {
-                ml!(
-                    out,
-                    "
-                    let _ = (self, ast);
-                    let node = Packed::kind_only(NodeKind::{name});
-                    {name}(node)
-                    "
-                );
-            }
+        let body = match &node.kind {
+            NodeKind::Empty => quote! {
+                let _ = (self, ast);
+                let node = Packed::kind_only(NodeKind::#name);
+                #name(node)
+            },
             NodeKind::FixedArity { fields, inline } => {
+                let fnames: Vec<_> = fields.iter().map(|field| ident(field.name)).collect();
                 if let Some(inline) = inline {
-                    ml!(
-                        out,
-                        "
-                        let Self {{ {inline}, {fields} }} = self;
-                        {fields_into};
-                        let index = ast.append(&[{fields}]);
-                        let {inline}: u24 = {inline}.into_u24();
-                        let node = Packed::fixed_arity_inline(
-                            NodeKind::{name},
-                            {inline},
-                            index
-                        );
-                        {name}(node)
-                        ",
-                        inline = inline.name,
-                        fields = fields.iter().map(|f| f.name).join(','),
-                        fields_into = fields
-                            .iter()
-                            .map(|Field { name, .. }| format!("let {name} = {name}.map(|v| v.0);"))
-                            .join('\n'),
-                    );
+                    let iname = ident(inline.name);
+                    quote! {
+                        let Self { #iname, #(#fnames),* } = self;
+                        #(let #fnames = #fnames.map(PackedNode::into_packed);)*
+                        let index = ast.append(&[#(#fnames),*]);
+                        let #iname: u24 = #iname.into_u24();
+                        let node = Packed::fixed_arity_inline(NodeKind::#name, #iname, index);
+                        #name(node)
+                    }
                 } else {
-                    ml!(
-                        out,
-                        "
-                        let Self {{ {fields} }} = self;
-                        {fields_into};
-                        let index = ast.append(&[{fields}]);
-                        let node = Packed::fixed_arity(NodeKind::{name}, index);
-                        {name}(node)
-                        ",
-                        fields = fields.iter().map(|f| f.name).join(','),
-                        fields_into = fields
-                            .iter()
-                            .map(|Field { name, .. }| format!("let {name} = {name}.map(|v| v.0);"))
-                            .join('\n'),
-                    );
+                    quote! {
+                        let Self { #(#fnames),* } = self;
+                        #(let #fnames = #fnames.map(PackedNode::into_packed);)*
+                        let index = ast.append(&[#(#fnames),*]);
+                        let node = Packed::fixed_arity(NodeKind::#name, index);
+                        #name(node)
+                    }
                 }
             }
             NodeKind::VariableArity { tail } => {
-                ml!(
-                    out,
-                    "
-                    let Self {{ {tail} }} = self;
-                    let length = {tail}.len();
-                    if length > u24::MAX.get() as usize {{
-                        panic!(\"length is out of bounds for u24\");
-                    }}
+                let tname = ident(tail.name);
+                quote! {
+                    let Self { #tname } = self;
+                    let length = #tname.len();
+                    if length > u24::MAX.get() as usize {
+                        panic!("length is out of bounds for u24");
+                    }
                     let length = u24::new(length as u32);
-                    let {tail} = <_>::into_spanned_packed_slice({tail});
-                    let index = ast.append({tail});
-                    let node = Packed::variable_arity(
-                        NodeKind::{name},
-                        length,
-                        index
-                    );
-                    {name}(node)
-                    ",
-                    tail = tail.name,
-                );
+                    let index = ast.append_packed(#tname);
+                    let node = Packed::variable_arity(NodeKind::#name, length, index);
+                    #name(node)
+                }
             }
             NodeKind::MixedArity { fields, tail } => {
-                ml!(
-                    out,
-                    "
-                    let Self {{ {fields}, {tail} }} = self;
-                    {fields_into};
-                    let index = ast.append(&[{fields}]);
+                let fnames: Vec<_> = fields.iter().map(|field| ident(field.name)).collect();
+                let tname = ident(tail.name);
+                quote! {
+                    let Self { #(#fnames,)* #tname } = self;
+                    #(let #fnames = #fnames.map(PackedNode::into_packed);)*
+                    let index = ast.append(&[#(#fnames),*]);
 
-                    let length = {tail}.len();
-                    if length > u24::MAX.get() as usize {{
-                        panic!(\"length is out of bounds for u24\");
-                    }}
+                    let length = #tname.len();
+                    if length > u24::MAX.get() as usize {
+                        panic!("length is out of bounds for u24");
+                    }
                     let length = u24::new(length as u32);
-                    let {tail} = <_>::into_spanned_packed_slice({tail});
-                    let _ = ast.append({tail});
-                    let node = Packed::mixed_arity(
-                        NodeKind::{name},
-                        length,
-                        index
-                    );
-                    {name}(node)
-                    ",
-                    tail = tail.name,
-                    fields = fields.iter().map(|f| f.name).join(','),
-                    fields_into = fields
-                        .iter()
-                        .map(|Field { name, .. }| format!("let {name} = {name}.map(|v| v.0);"))
-                        .join('\n'),
-                );
+                    let _ = ast.append_packed(#tname);
+                    let node = Packed::mixed_arity(NodeKind::#name, length, index);
+                    #name(node)
+                }
             }
             NodeKind::InlineValue { inline } => {
-                ml!(
-                    out,
-                    "
-                        let _ = ast;
-                        let Self {{ {inline} }} = self;
-                        let {inline}: u56 = {inline}.into_u56();
-                        let node = Packed::inline(NodeKind::{name}, {inline});
-                        {name}(node)
-                    ",
-                    inline = inline.name,
-                );
-            }
-        }
-        ln!(out, "    }}");
-        ln!(out, "}}\n");
-    }
-}
-
-fn emit_unpack_impls(nodes: &Nodes, out: &mut String) {
-    for (category, members) in [("stmt", &nodes.stmts), ("expr", &nodes.exprs)] {
-        let name = AsPascalCase(category);
-        ml!(
-            out,
-            "
-            impl Unpack for {name} {{
-                type Node<'a> = parts::{name}<'a>;
-
-                #[inline]
-                fn unpack<'a>(&'a self, ast: &'a Ast) -> Self::Node<'a> {{
-                    match self.kind() {{
-                        {kinds}
-                    }}
-                }}
-            }}
-            ",
-            kinds = members.iter()
-                .map(|&id| &nodes.flat[id.0])
-                .map(|node| {
-                    let kind = AsPascalCase(node.name);
-                    format!("{name}Kind::{kind} => parts::{name}::{kind}(unsafe {{ *PackedNode::from_packed(&self.0) }}),")
-                })
-                .join('\n')
-        );
-    }
-
-    for node in nodes.in_order() {
-        let name = AsPascalCase(node.name);
-        ml!(
-            out,
-            "
-            impl Unpack for {name} {{        
-                type Node<'a> = &'a parts::{name};
-            
-                #[inline]
-                fn unpack<'a>(&'a self, ast: &'a Ast) -> Self::Node<'a> {{
-            "
-        );
-        match &node.kind {
-            NodeKind::Empty => {
-                ml!(
-                    out,
-                    "
-                    let _ = unsafe {{ self.0.as_kind_only() }};
-                    let nodes: *const Packed = unsafe {{ ast.nodes.get_unchecked(0..0).as_ptr() }};
-                    unsafe {{ core::mem::transmute(nodes) }}
-                    ",
-                );
-            }
-            NodeKind::FixedArity {
-                fields,
-                inline: Some(inline),
-            } => {
-                let num_fields = fields.len();
-                ml!(
-                    out,
-                    "
-                    const N: usize = {num_fields};
-                    let repr = unsafe {{ self.0.as_fixed_arity_inline() }};
-                    let index = repr.index as usize;
-                    let node: *const Packed = unsafe {{ ast.nodes.get_unchecked(index..index+N).as_ptr() }};
-                    {fields_check}
-                    let {inline} = <{inline_ty}>::from_u24(repr.value);
-                    Self::Node {{ {fields}, {inline} }}
-                    ",
-                    fields_check = fields
-                        .iter()
-                        .enumerate()
-                        .map(|(i, Field { name, .. })| format!(
-                            "let {name} = unsafe {{ *<_>::from_packed(*raw.get_unchecked({i})) }};"
-                        ))
-                        .join('\n'),
-                    fields = fields.iter().map(|f| f.name).join(','),
-                    inline = inline.name,
-                    inline_ty = inline.resolved_ty(false),
-                );
-            }
-            NodeKind::FixedArity {
-                fields,
-                inline: None,
-            } => {
-                let num_fields = fields.len();
-                ml!(
-                    out,
-                    "
-                    const N: usize = {num_fields};
-                    let repr = unsafe {{ self.0.as_fixed_arity() }};
-                    let index = repr.index as usize;
-                    let raw: &[Packed] = unsafe {{ ast.nodes.get_unchecked(index..index+N) }};
-                    {fields_from}
-                    Self::Node {{ {fields} }}
-                    ",
-                    fields_from = fields
-                        .iter()
-                        .enumerate()
-                        .map(|(i, Field { name, .. })| format!(
-                            "let {name} = unsafe {{ *<_>::from_packed(*raw.get_unchecked({i})) }};"
-                        ))
-                        .join('\n'),
-                    fields = fields.iter().map(|f| f.name).join(','),
-                );
-            }
-            NodeKind::VariableArity { tail } => {
-                ml!(
-                    out,
-                    "
-                    let repr = unsafe {{ self.0.as_variable_arity() }};
-                    let index = repr.index as usize;
-                    let length = repr.length.get() as usize;
-                    let raw: &[Packed] = unsafe {{ ast.nodes.get_unchecked(index..index+length) }};
-                    let {tail}: &[_] = unsafe {{ <_>::from_packed_slice(raw) }};
-                    Self::Node {{ {tail} }}
-                    ",
-                    tail = tail.name,
-                );
-            }
-            NodeKind::MixedArity { fields, tail } => {
-                let num_fields = fields.len();
-                ml!(
-                    out,
-                    "
-                    const N: usize = {num_fields};
-                    let repr = unsafe {{ self.0.as_mixed_arity() }};
-                    let index = repr.index as usize;
-                    let tail_length = repr.tail_length.get() as usize;
-                    let raw: &[Packed] = unsafe {{ ast.nodes.get_unchecked(index..index+N+tail_length) }};
-                    {fields_from}
-                    let {tail}: &[_] = unsafe {{ <_>::from_packed_slice(raw.get_unchecked(N..)) }};
-                    Self::Node {{ {fields}, {tail} }}
-                    ",
-                    fields_from = fields
-                        .iter()
-                        .enumerate()
-                        .map(|(i, Field { name, .. })| format!(
-                            "let {name} = unsafe {{ *<_>::from_packed(*raw.get_unchecked({i})) }};"
-                        ))
-                        .join('\n'),
-                    fields = fields.iter().map(|f| f.name).join(','),
-                    tail = tail.name,
-                );
-            }
-            NodeKind::InlineValue { inline } => {
-                ml!(
-                    out,
-                    "
+                let iname = ident(inline.name);
+                quote! {
                     let _ = ast;
-                    let repr = unsafe {{ self.0.as_inline() }};
-                    let {inline} = <{inline_ty}>::from_u56(repr.value);
-                    Self::Node {{ {inline} }}
-                    ",
-                    inline = inline.name,
-                    inline_ty = inline.resolved_ty(false),
-                );
+                    let Self { #iname } = self;
+                    let #iname: u56 = #iname.into_u56();
+                    let node = Packed::inline(NodeKind::#name, #iname);
+                    #name(node)
+                }
             }
-        }
-        ln!(out, "  }}");
-        ln!(out, "}}\n");
+        };
+
+        push_item(
+            out,
+            quote! {
+                impl #generics Pack for spanned::#name #generics {
+                    type Node = #name;
+
+                    #[inline]
+                    fn pack(self, ast: &mut Ast) -> Self::Node {
+                        #body
+                    }
+                }
+            },
+        );
     }
 }
 
-fn emit_field_getters(nodes: &Nodes, out: &mut String) {
+fn emit_field_getters(nodes: &Nodes<'_>, out: &mut Vec<String>) {
     for node in nodes.in_order() {
-        let name = AsPascalCase(node.name);
-
-        // no fields
         if matches!(node.kind, NodeKind::Empty) {
             continue;
         }
+        let name = pascal_ident(node.name);
+        let mut methods = Vec::new();
 
-        ln!(out, "impl<'a> Node<'a, {name}> {{");
         match &node.kind {
-            NodeKind::Empty => {
-                // no fields
-            }
+            NodeKind::Empty => {}
             NodeKind::FixedArity { fields, inline } => {
-                let repr = match inline {
-                    Some(_) => "fixed_arity_inline",
-                    None => "fixed_arity",
-                };
                 for (i, field) in fields.iter().enumerate() {
-                    ml!(
-                        out,
-                        "
-                        #[inline(always)]
-                        pub fn {field}(&self) -> Node<'a, {ty}> {{
-                            const OFFSET: usize = {i};
-                            let repr = unsafe {{ self.node.0.as_{repr}() }};
-                            let index = repr.index as usize;
-                            let node = unsafe {{ self.ast.nodes.get_unchecked(index + OFFSET) }};
-                            Node {{ ast: self.ast, node: unsafe {{ *<{ty}>::from_packed(node) }} }}
-                        }}\n
-                        ",
-                        field = field.name,
-                        ty = field.resolved_ty(false),
+                    let fname = ident(field.name);
+                    let fty = field.resolved_ty(false);
+                    let offset = Literal::usize_unsuffixed(i);
+                    push_item(
+                        &mut methods,
+                        quote! {
+                            #[inline(always)]
+                            pub fn #fname(&self) -> Node<'a, #fty> {
+                                const OFFSET: usize = #offset;
+                                let index = self.node.0.index();
+                                let node = self.ast.nodes[index + OFFSET];
+                                Node {
+                                    ast: self.ast,
+                                    node: <#fty>::from_packed(node),
+                                }
+                            }
+                        },
                     );
                 }
 
                 if let Some(inline) = inline {
-                    ml!(
-                        out,
-                        "
-                        #[inline(always)]
-                        pub fn {inline}(&self) -> ValueNode<'a, {ty}> {{
-                            let repr = unsafe {{ self.node.0.as_fixed_arity_inline() }};
-                            ValueNode {{ ast: self.ast, value: <{ty}>::from_u24(repr.value) }}
-                        }}
-                        ",
-                        inline = inline.name,
-                        ty = inline.resolved_ty(false),
+                    let iname = ident(inline.name);
+                    let ity = inline.resolved_ty(false);
+                    push_item(
+                        &mut methods,
+                        quote! {
+                            #[inline(always)]
+                            pub fn #iname(&self) -> ValueNode<'a, #ity> {
+                                ValueNode {
+                                    ast: self.ast,
+                                    value: <#ity>::from_u24(self.node.0.u24()),
+                                }
+                            }
+                        },
                     );
                 }
             }
             NodeKind::VariableArity { tail } => {
-                let i = 0;
-                ml!(
-                    out,
-                    "
-                    #[inline]
-                    pub fn {tail}(&self) -> NodeList<'a, {ty}> {{
-                        const OFFSET: usize = {i};
-                        let repr = unsafe {{ self.node.0.as_variable_arity() }};
-                        let index = repr.index as usize;
-                        let length = repr.length.get() as usize;
-                        let nodes = unsafe {{ self.ast.nodes.get_unchecked(index + OFFSET..index + OFFSET + length) }};
-                        NodeList {{
-                            ast: self.ast,
-                            first_node_index: index + OFFSET,
-                            len: length,
-                            _type: PhantomData,
-                        }}
-                    }}\n
-                    ",
-                    tail = tail.name,
-                    ty = AsPascalCase(tail.ty),
+                let tname = ident(tail.name);
+                let tty = pascal_ident(tail.ty);
+                push_item(
+                    &mut methods,
+                    quote! {
+                        #[inline]
+                        pub fn #tname(&self) -> NodeList<'a, #tty> {
+                            NodeList {
+                                ast: self.ast,
+                                first_node_index: self.node.0.index(),
+                                len: self.node.0.u24().get() as usize,
+                                _type: PhantomData,
+                            }
+                        }
+                    },
                 );
             }
             NodeKind::MixedArity { fields, tail } => {
                 for (i, field) in fields.iter().enumerate() {
-                    ml!(
-                        out,
-                        "
-                        #[inline(always)]
-                        pub fn {field}(&self) -> Node<'a, {ty}> {{
-                            const OFFSET: usize = {i};
-                            let repr = unsafe {{ self.node.0.as_mixed_arity() }};
-                            let index = repr.index as usize;
-                            let node = unsafe {{ self.ast.nodes.get_unchecked(index + OFFSET) }};
-                            Node {{ ast: self.ast, node: unsafe {{ *<{ty}>::from_packed(node) }} }}
-                        }}\n
-                        ",
-                        field = field.name,
-                        ty = field.resolved_ty(false),
+                    let fname = ident(field.name);
+                    let fty = field.resolved_ty(false);
+                    let offset = Literal::usize_unsuffixed(i);
+                    push_item(
+                        &mut methods,
+                        quote! {
+                            #[inline(always)]
+                            pub fn #fname(&self) -> Node<'a, #fty> {
+                                const OFFSET: usize = #offset;
+                                let index = self.node.0.index();
+                                let node = self.ast.nodes[index + OFFSET];
+                                Node {
+                                    ast: self.ast,
+                                    node: <#fty>::from_packed(node),
+                                }
+                            }
+                        },
                     );
                 }
 
-                let i = fields.len();
-
-                ml!(
-                    out,
-                    "
-                    #[inline]
-                    pub fn {tail}(&self) -> NodeList<'a, {ty}> {{
-                        const OFFSET: usize = {i};
-                        let repr = unsafe {{ self.node.0.as_mixed_arity() }};
-                        let index = repr.index as usize;
-                        let length = repr.tail_length.get() as usize;
-                        let nodes = unsafe {{ self.ast.nodes.get_unchecked(index + OFFSET..index + OFFSET + length) }};
-                        NodeList {{
-                            ast: self.ast,
-                            first_node_index: index + OFFSET,
-                            len: length,
-                            _type: PhantomData,
-                        }}
-                    }}\n
-                    ",
-                    tail = tail.name,
-                    ty = AsPascalCase(tail.ty),
+                let tname = ident(tail.name);
+                let tty = pascal_ident(tail.ty);
+                let offset = Literal::usize_unsuffixed(fields.len());
+                push_item(
+                    &mut methods,
+                    quote! {
+                        #[inline]
+                        pub fn #tname(&self) -> NodeList<'a, #tty> {
+                            const OFFSET: usize = #offset;
+                            NodeList {
+                                ast: self.ast,
+                                first_node_index: self.node.0.index() + OFFSET,
+                                len: self.node.0.u24().get() as usize,
+                                _type: PhantomData,
+                            }
+                        }
+                    },
                 );
             }
             NodeKind::InlineValue { inline } => {
-                ml!(
-                    out,
-                    "
-                    #[inline(always)]
-                    pub fn {inline}(&self) -> ValueNode<'a, {ty}> {{
-                        let repr = unsafe {{ self.node.0.as_inline() }};
-                        ValueNode {{ ast: self.ast, value: <{ty}>::from_u56(repr.value) }}
-                    }}
-                    ",
-                    inline = inline.name,
-                    ty = inline.resolved_ty(false),
+                let iname = ident(inline.name);
+                let ity = inline.resolved_ty(false);
+                push_item(
+                    &mut methods,
+                    quote! {
+                        #[inline(always)]
+                        pub fn #iname(&self) -> ValueNode<'a, #ity> {
+                            ValueNode {
+                                ast: self.ast,
+                                value: <#ity>::from_u56(self.node.0.u56()),
+                            }
+                        }
+                    },
                 );
             }
         }
-        ln!(out, "}}\n");
+
+        out.push(format!(
+            "impl<'a> Node<'a, {name}> {{\n{}\n}}",
+            methods.join("\n\n")
+        ));
     }
 }
 
-fn emit_span_getters(nodes: &Nodes, out: &mut String) {
+fn emit_span_getters(nodes: &Nodes<'_>, out: &mut Vec<String>) {
     for node in nodes.in_order() {
-        let name = AsPascalCase(node.name);
-
         // these have no internal spans, so early-out
         if matches!(node.kind, NodeKind::Empty | NodeKind::InlineValue { .. }) {
             continue;
         }
 
-        // span getters are not perf sensitive, so we keep bounds checks
+        let name = pascal_ident(node.name);
+        let mut methods = Vec::new();
 
-        ln!(out, "impl<'a> Node<'a, {name}> {{");
         match &node.kind {
-            NodeKind::Empty => {
-                // no internal spans
-            }
-            NodeKind::FixedArity { fields, inline } => {
-                let repr = match inline {
-                    Some(_) => "fixed_arity_inline",
-                    None => "fixed_arity",
-                };
+            NodeKind::Empty | NodeKind::InlineValue { .. } => {}
+            NodeKind::FixedArity { fields, .. } => {
                 for (i, field) in fields.iter().enumerate() {
-                    ml!(
-                        out,
-                        "
-                        #[inline]
-                        pub fn {field}_span(&self) -> Span {{
-                            let repr = unsafe {{ self.0.as_{repr}() }};
-                            let index = repr.index as usize;
-                            self.ast.spans[index + {i}]
-                        }}\n
-                        ",
-                        field = field.name.strip_suffix('_').unwrap_or(field.name),
+                    let span_fn = format_ident!("{}_span", field.name.trim_end_matches('_'));
+                    let offset = Literal::usize_unsuffixed(i);
+                    push_item(
+                        &mut methods,
+                        quote! {
+                            #[inline]
+                            pub fn #span_fn(&self) -> Span {
+                                let index = self.0.index();
+                                self.ast.spans[index + #offset]
+                            }
+                        },
                     );
                 }
-
-                let _ = inline; // no spans for inline fields
             }
             NodeKind::VariableArity { tail } => {
-                ml!(
-                    out,
-                    "
-                    #[inline]
-                    pub fn {tail}_spans(&self) -> &'a [Span] {{
-                        let repr = unsafe {{ self.0.as_variable_arity() }};
-                        let index = repr.index as usize;
-                        let length = repr.length.get() as usize;
-                        &self.ast.spans[index..index+length]
-                    }}\n
-                    ",
-                    tail = tail.name.strip_suffix('_').unwrap_or(tail.name),
+                let spans_fn = format_ident!("{}_spans", tail.name.trim_end_matches('_'));
+                push_item(
+                    &mut methods,
+                    quote! {
+                        #[inline]
+                        pub fn #spans_fn(&self) -> &'a [Span] {
+                            let index = self.0.index();
+                            let length = self.0.u24().get() as usize;
+                            &self.ast.spans[index..index + length]
+                        }
+                    },
                 );
             }
             NodeKind::MixedArity { fields, tail } => {
                 for (i, field) in fields.iter().enumerate() {
-                    ml!(
-                        out,
-                        "
-                        #[inline]
-                        pub fn {field}_span(&self) -> Span {{
-                            let repr = unsafe {{ self.0.as_mixed_arity() }};
-                            let index = repr.index as usize;
-                            self.ast.spans[index + {i}]
-                        }}\n
-                        ",
-                        field = field.name.strip_suffix('_').unwrap_or(field.name),
+                    let span_fn = format_ident!("{}_span", field.name.trim_end_matches('_'));
+                    let offset = Literal::usize_unsuffixed(i);
+                    push_item(
+                        &mut methods,
+                        quote! {
+                            #[inline]
+                            pub fn #span_fn(&self) -> Span {
+                                let index = self.0.index();
+                                self.ast.spans[index + #offset]
+                            }
+                        },
                     );
                 }
 
-                let tail_start = fields.len();
-
-                ml!(
-                    out,
-                    "
-                    #[inline]
-                    pub fn {tail}_spans(&self) -> &'a [Span] {{
-                        let repr = unsafe {{ self.0.as_mixed_arity() }};
-                        let index = {tail_start} + repr.index as usize;
-                        let tail_length = repr.tail_length.get() as usize;
-                        &self.ast.spans[index..index + tail_length]
-                    }}\n
-                    ",
-                    tail = tail.name.strip_suffix('_').unwrap_or(tail.name),
+                let spans_fn = format_ident!("{}_spans", tail.name.trim_end_matches('_'));
+                let tail_start = Literal::usize_unsuffixed(fields.len());
+                push_item(
+                    &mut methods,
+                    quote! {
+                        #[inline]
+                        pub fn #spans_fn(&self) -> &'a [Span] {
+                            let index = #tail_start + self.0.index();
+                            let tail_length = self.0.u24().get() as usize;
+                            &self.ast.spans[index..index + tail_length]
+                        }
+                    },
                 );
             }
-            NodeKind::InlineValue { inline } => {
-                let _ = inline; // no spans for inline fields
-            }
         }
-        ln!(out, "}}\n");
+
+        out.push(format!(
+            "impl<'a> Node<'a, {name}> {{\n{}\n}}",
+            methods.join("\n\n")
+        ));
     }
 }
 
-fn emit_debug_impls(nodes: &Nodes, out: &mut String) {
+fn emit_debug_impls(nodes: &Nodes<'_>, out: &mut Vec<String>) {
     for (category, members) in [("stmt", &nodes.stmts), ("expr", &nodes.exprs)] {
-        let category_pascal = AsPascalCase(category);
-        let kinds = members
-            .iter()
-            .map(|&id| &nodes.flat[id.0])
-            .map(|Node { name, .. }| {
-                let name_pascal = AsPascalCase(name);
-                format!(
-                    "{category_pascal}Kind::{name_pascal}(node) => std::fmt::Debug::fmt(&node, f),"
-                )
-            })
-            .join('\n');
-        ml!(
+        let category_pascal = pascal_ident(category);
+        let kind_enum = format_ident!("{category_pascal}Kind");
+        let arms = members.iter().map(|&id| {
+            let name_pascal = pascal_ident(nodes.flat[id.0].name);
+            quote! { #kind_enum::#name_pascal(node) => std::fmt::Debug::fmt(&node, f) }
+        });
+        push_item(
             out,
-            "
-            impl<'a> std::fmt::Debug for Node<'a, {category_pascal}> {{
-                fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {{
-                    match self.kind() {{
-                        {kinds}
-                    }}
-                }}
-            }}\n
-            "
+            quote! {
+                impl<'a> std::fmt::Debug for Node<'a, #category_pascal> {
+                    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                        match self.kind() {
+                            #(#arms,)*
+                        }
+                    }
+                }
+            },
         );
     }
 
     for node in nodes.in_order() {
-        let name = node.name;
-        let name_pascal = AsPascalCase(name);
-        let parts = match &node.kind {
-            NodeKind::Empty => format!("write!(f, \"{name_pascal}\")?;"),
+        let name_pascal = pascal_ident(node.name);
+        let name_str = name_pascal.to_string();
+
+        let body = match &node.kind {
+            NodeKind::Empty => quote! { write!(f, #name_str) },
             NodeKind::FixedArity { fields, inline } => {
-                format!(
-                    "
-                    f.debug_tuple(\"{name_pascal}\")
-                        {inline}
-                        {fields}
-                        .finish()?;
-                    ",
-                    fields = fields
-                        .iter()
-                        .map(|Field { name, opt, .. }| {
-                            if *opt {
-                                format!(".field(&self.{name}().as_option())")
-                            } else {
-                                format!(".field(&self.{name}())")
-                            }
-                        })
-                        .join('\n'),
-                    inline = inline
-                        .as_ref()
-                        .map(|Inline { name, .. }| format!(".field(&self.{name}())"))
-                        .unwrap_or_default()
-                )
+                let inline_field = inline.map(|inline| {
+                    let iname = ident(inline.name);
+                    quote! { .field(&self.#iname()) }
+                });
+                let fixed_fields = fields.iter().map(|field| {
+                    let fname = ident(field.name);
+                    if field.opt {
+                        quote! { .field(&self.#fname().as_option()) }
+                    } else {
+                        quote! { .field(&self.#fname()) }
+                    }
+                });
+                quote! {
+                    f.debug_tuple(#name_str)
+                        #inline_field
+                        #(#fixed_fields)*
+                        .finish()
+                }
             }
-            NodeKind::VariableArity {
-                tail: Field {
-                    name: tail_name, ..
-                },
-            } => {
-                format!(
-                    "
-                    f.debug_tuple(\"{name_pascal}\")
-                        {tail}
-                        .finish()?;
-                    ",
-                    tail = format!(".field(&DebugIter(self.{tail_name}().iter()))"),
-                )
+            NodeKind::VariableArity { tail } => {
+                let tname = ident(tail.name);
+                quote! {
+                    f.debug_tuple(#name_str)
+                        .field(&DebugIter(self.#tname().iter()))
+                        .finish()
+                }
             }
-            NodeKind::MixedArity {
-                fields,
-                tail: Field {
-                    name: tail_name, ..
-                },
-            } => {
-                format!(
-                    "
-                    f.debug_tuple(\"{name_pascal}\")
-                        {fields}
-                        {tail}
-                        .finish()?;
-                    ",
-                    fields = fields
-                        .iter()
-                        .map(|Field { name, opt, .. }| {
-                            if *opt {
-                                format!(".field(&self.{name}().as_option())")
-                            } else {
-                                format!(".field(&self.{name}())")
-                            }
-                        })
-                        .join('\n'),
-                    tail = format!(".field(&DebugIter(self.{tail_name}().iter()))"),
-                )
+            NodeKind::MixedArity { fields, tail } => {
+                let fixed_fields = fields.iter().map(|field| {
+                    let fname = ident(field.name);
+                    if field.opt {
+                        quote! { .field(&self.#fname().as_option()) }
+                    } else {
+                        quote! { .field(&self.#fname()) }
+                    }
+                });
+                let tname = ident(tail.name);
+                quote! {
+                    f.debug_tuple(#name_str)
+                        #(#fixed_fields)*
+                        .field(&DebugIter(self.#tname().iter()))
+                        .finish()
+                }
             }
-            NodeKind::InlineValue {
-                inline: Inline {
-                    name: inline_name, ..
-                },
-            } => {
-                format!(
-                    "
-                    f.debug_tuple(\"{name_pascal}\")
-                        {inline}
-                        .finish()?;
-                    ",
-                    inline = format!(".field(&self.{inline_name}())")
-                )
+            NodeKind::InlineValue { inline } => {
+                let iname = ident(inline.name);
+                quote! {
+                    f.debug_tuple(#name_str)
+                        .field(&self.#iname())
+                        .finish()
+                }
             }
         };
-        ml!(
-            out,
-            "
-            impl<'a> std::fmt::Debug for Node<'a, {name_pascal}> {{
-                fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {{
-                    {parts}
 
-                    Ok(())
-                }}
-            }}\n
-            "
+        push_item(
+            out,
+            quote! {
+                impl<'a> std::fmt::Debug for Node<'a, #name_pascal> {
+                    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                        #body
+                    }
+                }
+            },
         );
     }
 }

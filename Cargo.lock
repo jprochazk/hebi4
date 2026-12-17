@@ -52,7 +52,8 @@ name = "astgen"
 version = "0.1.0"
 dependencies = [
  "heck",
- "indoc",
+ "proc-macro2",
+ "quote",
 ]
 
 [[package]]

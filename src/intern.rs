@@ -37,7 +37,7 @@ struct Opaque<T>(T);
 
 type Idx = u32;
 pub type NonZeroIdx = core::num::NonZeroU32;
-const IDX_MAX: u32 = core::u32::MAX;
+const IDX_MAX: u32 = u32::MAX;
 
 #[derive(Debug, Copy, Clone)]
 struct Span {

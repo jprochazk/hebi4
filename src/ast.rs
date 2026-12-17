@@ -1,6 +1,8 @@
 pub mod nodes;
+mod runtime;
 
 pub use nodes::*;
+pub use runtime::*;
 
 use crate::{
     intern::{Interner, simple::SimpleInterner},
@@ -106,16 +108,17 @@ pub enum RangeKind {
 }
 
 macro_rules! roundtrip_u24_op {
-    ($T:ident) => {
+    ($T:ident { $($val:literal => $var:ident),* $(,)? }) => {
         impl $T {
-            fn from_u24(v: u24) -> Self {
-                let v = v.get() as u8;
-                unsafe { core::mem::transmute(v) }
+            pub(crate) fn from_u24(v: u24) -> Self {
+                match v.get() {
+                    $($val => Self::$var,)*
+                    other => unreachable!("invalid {} tag: {other}", stringify!($T)),
+                }
             }
 
-            fn into_u24(self) -> u24 {
-                let v = self as u32;
-                unsafe { u24::new_unchecked(v) }
+            pub(crate) fn into_u24(self) -> u24 {
+                u24::new(self as u32)
             }
         }
     };
@@ -165,7 +168,7 @@ impl std::ops::Mul<f64n> for f64n {
     type Output = f64n;
 
     fn mul(self, rhs: f64n) -> Self::Output {
-        f64n::new(self.get() * self.get())
+        f64n::new(self.get() * rhs.get())
     }
 }
 
@@ -173,7 +176,7 @@ impl std::ops::Div<f64n> for f64n {
     type Output = f64n;
 
     fn div(self, rhs: f64n) -> Self::Output {
-        f64n::new(self.get() / self.get())
+        f64n::new(self.get() / rhs.get())
     }
 }
 
@@ -181,14 +184,41 @@ impl std::ops::Rem<f64n> for f64n {
     type Output = f64n;
 
     fn rem(self, rhs: f64n) -> Self::Output {
-        f64n::new(self.get() % self.get())
+        f64n::new(self.get() % rhs.get())
     }
 }
 
-roundtrip_u24_op!(AssignOp);
-roundtrip_u24_op!(InfixOp);
-roundtrip_u24_op!(PrefixOp);
-roundtrip_u24_op!(RangeKind);
+roundtrip_u24_op!(AssignOp {
+    0 => None,
+    1 => Add,
+    2 => Sub,
+    3 => Mul,
+    4 => Div,
+    5 => Rem,
+});
+roundtrip_u24_op!(InfixOp {
+    0 => Or,
+    1 => And,
+    2 => Eq,
+    3 => Ne,
+    4 => Gt,
+    5 => Ge,
+    6 => Lt,
+    7 => Le,
+    8 => Add,
+    9 => Sub,
+    10 => Mul,
+    11 => Div,
+    12 => Rem,
+});
+roundtrip_u24_op!(PrefixOp {
+    0 => Minus,
+    1 => Not,
+});
+roundtrip_u24_op!(RangeKind {
+    0 => Inclusive,
+    1 => Exclusive,
+});
 
 declare_intern_id!(pub StrId);
 declare_intern_id!(pub IdentId);
@@ -265,19 +295,23 @@ mod private {
             self.spans.reserve(nodes.len());
             self.nodes.reserve(nodes.len());
 
-            let spans_mem = self.spans.spare_capacity_mut();
-            let nodes_mem = self.nodes.spare_capacity_mut();
-            for (i, node) in nodes.iter().enumerate() {
-                unsafe {
-                    spans_mem.get_unchecked_mut(i).write(node.span);
-                    nodes_mem.get_unchecked_mut(i).write(node.into_inner());
-                }
+            for node in nodes {
+                self.spans.push(node.span);
+                self.nodes.push(node.into_inner());
             }
 
-            unsafe {
-                let new_len = self.nodes.len() + nodes.len();
-                self.spans.set_len(new_len);
-                self.nodes.set_len(new_len);
+            index
+        }
+
+        pub(super) fn append_packed<T: PackedNode>(&mut self, nodes: &[Spanned<T>]) -> u32 {
+            let index = self.nodes.len() as u32;
+
+            self.spans.reserve(nodes.len());
+            self.nodes.reserve(nodes.len());
+
+            for node in nodes {
+                self.spans.push(node.span);
+                self.nodes.push(node.into_inner().into_packed());
             }
 
             index
@@ -288,16 +322,16 @@ mod private {
 macro_rules! roundtrip_u56_id {
     ($T:ident) => {
         impl $T {
-            fn from_u56(v: u56) -> Self {
+            pub(crate) fn from_u56(v: u56) -> Self {
                 use crate::intern::Intern as _;
                 let v = v.get() as u32;
                 unsafe { Self::from_index(v) }
             }
 
-            fn into_u56(self) -> u56 {
+            pub(crate) fn into_u56(self) -> u56 {
                 use crate::intern::Intern as _;
                 let v = self.index();
-                unsafe { u56::new_unchecked(v as u64) }
+                u56::new(v as u64)
             }
         }
     };
