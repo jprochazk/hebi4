@@ -6,13 +6,9 @@ use rustc_hash::FxBuildHasher;
 
 use crate::{
     error::{Error, Result, error},
-    gc::{
-        GcAnyPtr, GcAnyRef, GcAnyRefMut, GcAnyRoot, GcPtr, GcRefMut, GcRoot, GcUninitRoot, Heap,
-        Trace, ValueRoot,
-    },
-    value::{ExternAny, external::ExternData},
+    value::{ExternAny, List, Str, external::ExternData},
     vm::{
-        gc::{GcRef, ValueRef},
+        gc::{AnyLocal, AnyRoot, Heap, Local, Managed, Root, ValueRef, ValueRoot},
         value::{
             ValueRaw,
             host_function::{Context, HostFunctionCallback},
@@ -36,7 +32,7 @@ impl NativeModule {
         self.0
             .functions_by_name
             .iter()
-            .map(|(k, v)| (k.as_ref(), unsafe { self.0.functions.get_unchecked(*v) }))
+            .map(|(key, &idx)| (key.as_ref(), &self.0.functions[idx]))
     }
 }
 
@@ -63,10 +59,10 @@ pub struct NativeModuleBuilder {
 }
 
 impl NativeModuleBuilder {
-    pub fn function(mut self, f: NativeFunction) -> Self {
+    pub fn function(mut self, func: NativeFunction) -> Self {
         let id = self.inner.functions.len();
-        let name = f.name.clone();
-        self.inner.functions.push(f);
+        let name = func.name.clone();
+        self.inner.functions.push(func);
         self.inner.functions_by_name.insert(name, id);
         self
     }
@@ -80,118 +76,94 @@ impl NativeModuleBuilder {
 #[macro_export]
 macro_rules! __f {
     (async $name:path) => {
-        unsafe {
-            $crate::module::native::NativeFunction::new(
-                $crate::module::native::__function_name($name),
-                $crate::module::native::arity_of_async(&$name),
-                ::std::rc::Rc::new({
-                    move |cx: $crate::value::host_function::Context|
-                        -> $crate::error::Result<$crate::value::ValueRaw, ()>
-                    {
-                        let result = {
-                            let cx = cx.__unsafe_clone();
-                            ::stackful::wait(
-                                $crate::module::native::NativeAsyncFunctionCallback::call(&$name, cx)
-                            )
-                        };
+        $crate::module::native::NativeFunction::new(
+            $crate::module::native::__function_name($name),
+            $crate::module::native::arity_of_async(&$name),
+            ::std::rc::Rc::new(
+                move |cx: &mut $crate::value::host_function::Context<'_>|
+                    -> $crate::error::Result<$crate::value::ValueRaw, ()>
+                {
+                    let result = ::stackful::wait(
+                        $crate::module::native::NativeAsyncFunctionCallback::call(&$name, cx),
+                    );
 
-                        match result {
-                            Ok(value) => Ok(value),
-                            Err(err) => {
-                                cx.__write_error(err);
-                                Err($crate::vm::VmError::Host)
-                            }
+                    match result {
+                        Ok(value) => Ok(value),
+                        Err(err) => {
+                            cx.__write_error(err);
+                            Err(())
                         }
                     }
-                }),
-            )
-        }
+                },
+            ),
+        )
     };
 
-    (async $name:expr, $callback: expr) => {
-        unsafe {
-            let callback = $callback;
-            $crate::module::native::NativeFunction::new(
-                $name,
-                $crate::module::native::arity_of_async(&callback),
-                ::std::rc::Rc::new({
-                    move |mut cx: $crate::value::host_function::Context|
-                        -> $crate::error::Result<$crate::value::ValueRaw, ()>
-                    {
-                        let result = {
-                            let cx = cx.__unsafe_clone();
-                            ::stackful::wait(
-                                $crate::module::native::NativeAsyncFunctionCallback::call(&callback, cx)
-                            )
-                        };
+    (async $name:expr, $callback:expr) => {{
+        let callback = $callback;
+        $crate::module::native::NativeFunction::new(
+            $name,
+            $crate::module::native::arity_of_async(&callback),
+            ::std::rc::Rc::new(
+                move |cx: &mut $crate::value::host_function::Context<'_>|
+                    -> $crate::error::Result<$crate::value::ValueRaw, ()>
+                {
+                    let result = ::stackful::wait(
+                        $crate::module::native::NativeAsyncFunctionCallback::call(&callback, cx),
+                    );
 
-                        match result {
-                            Ok(value) => Ok(value),
-                            Err(err) => {
-                                cx.__write_error(err);
-                                Err(())
-                            }
+                    match result {
+                        Ok(value) => Ok(value),
+                        Err(err) => {
+                            cx.__write_error(err);
+                            Err(())
                         }
                     }
-                }),
-            )
-        }
-    };
+                },
+            ),
+        )
+    }};
 
     ($name:path) => {
-        unsafe {
-            $crate::module::native::NativeFunction::new(
-                $crate::module::native::__function_name($name),
-                $crate::module::native::arity_of(&$name),
-                ::std::rc::Rc::new({
-                    move |mut cx: $crate::value::host_function::Context|
-                        -> $crate::error::Result<$crate::value::ValueRaw, ()>
-                    {
-                        let result = {
-                            let cx = cx.__unsafe_clone();
-                            $crate::module::native::NativeFunctionCallback::call(&$name, cx)
-                        };
-
-                        match result {
-                            Ok(value) => Ok(value),
-                            Err(err) => {
-                                cx.__write_error(err);
-                                Err(())
-                            }
+        $crate::module::native::NativeFunction::new(
+            $crate::module::native::__function_name($name),
+            $crate::module::native::arity_of(&$name),
+            ::std::rc::Rc::new(
+                move |cx: &mut $crate::value::host_function::Context<'_>|
+                    -> $crate::error::Result<$crate::value::ValueRaw, ()>
+                {
+                    match $crate::module::native::NativeFunctionCallback::call(&$name, cx) {
+                        Ok(value) => Ok(value),
+                        Err(err) => {
+                            cx.__write_error(err);
+                            Err(())
                         }
                     }
-                }),
-            )
-        }
+                },
+            ),
+        )
     };
 
-    ($name:expr, $callback:expr) => {
-        unsafe {
-            let callback = $callback;
-            $crate::module::native::NativeFunction::new(
-                $name,
-                $crate::module::native::arity_of(&callback),
-                ::std::rc::Rc::new({
-                    move |mut cx: $crate::value::host_function::Context|
-                        -> $crate::error::Result<$crate::value::ValueRaw, ()>
-                    {
-                        let result = {
-                            let cx = cx.__unsafe_clone();
-                            $crate::module::native::NativeFunctionCallback::call(&callback, cx)
-                        };
-
-                        match result {
-                            Ok(value) => Ok(value),
-                            Err(err) => {
-                                cx.__write_error(err);
-                                Err(())
-                            }
+    ($name:expr, $callback:expr) => {{
+        let callback = $callback;
+        $crate::module::native::NativeFunction::new(
+            $name,
+            $crate::module::native::arity_of(&callback),
+            ::std::rc::Rc::new(
+                move |cx: &mut $crate::value::host_function::Context<'_>|
+                    -> $crate::error::Result<$crate::value::ValueRaw, ()>
+                {
+                    match $crate::module::native::NativeFunctionCallback::call(&callback, cx) {
+                        Ok(value) => Ok(value),
+                        Err(err) => {
+                            cx.__write_error(err);
+                            Err(())
                         }
                     }
-                })
-            )
-        }
-    };
+                },
+            ),
+        )
+    }};
 }
 
 #[doc(hidden)]
@@ -211,7 +183,7 @@ pub struct NativeFunction {
 }
 
 impl NativeFunction {
-    pub unsafe fn new(
+    pub fn new(
         name: impl Into<Cow<'static, str>>,
         arity: u8,
         callback: HostFunctionCallback,
@@ -237,43 +209,43 @@ impl NativeFunction {
 }
 
 #[doc(hidden)]
-pub fn arity_of<'a, F: NativeFunctionCallback<'a, T>, T>(f: &F) -> u8 {
+pub fn arity_of<'a, F: NativeFunctionCallback<'a, T>, T>(_: &F) -> u8 {
     F::ARITY
 }
 
 #[doc(hidden)]
-pub fn arity_of_async<'a, F: NativeAsyncFunctionCallback<'a, T>, T>(f: &F) -> u8 {
+pub fn arity_of_async<'a, F: NativeAsyncFunctionCallback<'a, T>, T>(_: &F) -> u8 {
     F::ARITY
 }
 
-pub unsafe trait NativeFunctionCallback<'cx, T> {
+pub trait NativeFunctionCallback<'cx, T> {
     const ARITY: u8;
 
-    unsafe fn call(&self, cx: Context<'cx>) -> Result<ValueRaw>;
+    fn call(&self, cx: &mut Context<'cx>) -> Result<ValueRaw>;
 }
 
-pub unsafe trait NativeAsyncFunctionCallback<'cx, T> {
+pub trait NativeAsyncFunctionCallback<'cx, T> {
     const ARITY: u8;
 
-    unsafe fn call(&self, cx: Context<'cx>) -> impl std::future::Future<Output = Result<ValueRaw>>;
+    fn call(&self, cx: &mut Context<'cx>) -> impl std::future::Future<Output = Result<ValueRaw>>;
 }
 
-pub trait IntoHebiResultRaw: Sized {
-    unsafe fn into_hebi_result_raw(self, cx: &mut Context<'_>) -> Result<ValueRaw>;
+pub trait IntoHebiResult: Sized {
+    fn into_hebi_result(self, cx: &mut Context<'_>) -> Result<ValueRaw>;
 }
 
-pub trait TryIntoHebiValueRaw: Sized {
-    unsafe fn try_into_hebi_value_raw(self, cx: &mut Context<'_>) -> Result<ValueRaw>;
+pub trait TryIntoHebiValue: Sized {
+    fn try_into_hebi_value(self, cx: &mut Context<'_>) -> Result<ValueRaw>;
 }
 
-pub unsafe trait TryIntoHebiArgs: Sized {
+pub trait TryIntoHebiArgs: Sized {
     const LEN: u8;
 
-    unsafe fn try_into_hebi_args(self, cx: &mut Context<'_>) -> Result<()>;
+    fn try_into_hebi_args(self, cx: &mut Context<'_>) -> Result<()>;
 }
 
-pub trait TryFromHebiValueRaw<'a>: Sized {
-    unsafe fn try_from_hebi_value_raw(cx: &Context<'a>, value: ValueRaw) -> Result<Self>;
+pub trait TryFromHebiValue<'a>: Sized {
+    fn try_from_hebi_value(cx: &Context<'a>, value: ValueRaw) -> Result<Self>;
 }
 
 macro_rules! all_the_tuples {
@@ -297,49 +269,44 @@ pub struct WithContext;
 macro_rules! impl_native_function_callback {
     ($count:literal, $($T:ident),*) => {
         #[allow(non_snake_case)]
-        unsafe impl<'cx, Func, R, $($T,)*> NativeFunctionCallback<'cx, (WithContext, R, $($T,)*)> for Func
+        impl<'cx, Func, R, $($T,)*> NativeFunctionCallback<'cx, (WithContext, R, $($T,)*)> for Func
         where
-            Func: Fn(Context<'cx>, $($T,)*) -> R,
-            R: IntoHebiResultRaw + 'cx,
-            $($T: TryFromHebiValueRaw<'cx> + 'cx,)*
+            Func: Fn(&mut Context<'cx>, $($T,)*) -> R,
+            R: IntoHebiResult + 'cx,
+            $($T: TryFromHebiValue<'cx> + 'cx,)*
         {
             const ARITY: u8 = $count;
 
-            unsafe fn call(&self, mut cx: Context<'cx>) -> Result<ValueRaw> {
+            fn call(&self, cx: &mut Context<'cx>) -> Result<ValueRaw> {
                 let [$($T,)*] = cx.args()?;
-                // SAFETY: rooted on the stack
                 let ($($T,)*) = (
-                    $(<$T as TryFromHebiValueRaw>::try_from_hebi_value_raw(&cx, $T)?,)*
+                    $(<$T as TryFromHebiValue>::try_from_hebi_value(cx, $T)?,)*
                 );
 
-                let result = {
-                    let cx = cx.__unsafe_clone();
-                    (self)(cx, $($T,)*)
-                };
+                let result = (self)(cx, $($T,)*);
 
-                <R as IntoHebiResultRaw>::into_hebi_result_raw(result, &mut cx)
+                <R as IntoHebiResult>::into_hebi_result(result, cx)
             }
         }
 
         #[allow(non_snake_case)]
-        unsafe impl<'cx, Func, R, $($T,)*> NativeFunctionCallback<'cx, (R, $($T,)*)> for Func
+        impl<'cx, Func, R, $($T,)*> NativeFunctionCallback<'cx, (R, $($T,)*)> for Func
         where
             Func: Fn($($T,)*) -> R,
-            R: IntoHebiResultRaw + 'cx,
-            $($T: TryFromHebiValueRaw<'cx> + 'cx,)*
+            R: IntoHebiResult + 'cx,
+            $($T: TryFromHebiValue<'cx> + 'cx,)*
         {
             const ARITY: u8 = $count;
 
-            unsafe fn call(&self, mut cx: Context<'cx>) -> Result<ValueRaw> {
+            fn call(&self, cx: &mut Context<'cx>) -> Result<ValueRaw> {
                 let [$($T,)*] = cx.args()?;
-                // SAFETY: rooted on the stack
                 let ($($T,)*) = (
-                    $(<$T as TryFromHebiValueRaw>::try_from_hebi_value_raw(&cx, $T)?,)*
+                    $(<$T as TryFromHebiValue>::try_from_hebi_value(cx, $T)?,)*
                 );
 
                 let result = (self)($($T,)*);
 
-                <R as IntoHebiResultRaw>::into_hebi_result_raw(result, &mut cx)
+                <R as IntoHebiResult>::into_hebi_result(result, cx)
             }
         }
     };
@@ -348,49 +315,44 @@ macro_rules! impl_native_function_callback {
 macro_rules! impl_native_async_function_callback {
     ($count:literal, $($T:ident),*) => {
         #[allow(non_snake_case)]
-        unsafe impl<'cx, Func, R, $($T,)*> NativeAsyncFunctionCallback<'cx, (WithContext, R, $($T,)*)> for Func
+        impl<'cx, Func, R, $($T,)*> NativeAsyncFunctionCallback<'cx, (WithContext, R, $($T,)*)> for Func
         where
-            Func: AsyncFn(Context<'cx>, $($T,)*) -> R,
-            R: IntoHebiResultRaw + 'cx,
-            $($T: TryFromHebiValueRaw<'cx> + 'cx,)*
+            Func: AsyncFn(&mut Context<'cx>, $($T,)*) -> R,
+            R: IntoHebiResult + 'cx,
+            $($T: TryFromHebiValue<'cx> + 'cx,)*
         {
             const ARITY: u8 = $count;
 
-            async unsafe fn call(&self, mut cx: Context<'cx>) -> Result<ValueRaw> {
+            async fn call(&self, cx: &mut Context<'cx>) -> Result<ValueRaw> {
                 let [$($T,)*] = cx.args()?;
-                // SAFETY: rooted on the stack
                 let ($($T,)*) = (
-                    $(<$T as TryFromHebiValueRaw>::try_from_hebi_value_raw(&cx, $T)?,)*
+                    $(<$T as TryFromHebiValue>::try_from_hebi_value(cx, $T)?,)*
                 );
 
-                let result = {
-                    let cx = cx.__unsafe_clone();
-                    (self)(cx, $($T,)*).await
-                };
+                let result = (self)(cx, $($T,)*).await;
 
-                <R as IntoHebiResultRaw>::into_hebi_result_raw(result, &mut cx)
+                <R as IntoHebiResult>::into_hebi_result(result, cx)
             }
         }
 
         #[allow(non_snake_case)]
-        unsafe impl<'cx, Func, R, $($T,)*> NativeAsyncFunctionCallback<'cx, (R, $($T,)*)> for Func
+        impl<'cx, Func, R, $($T,)*> NativeAsyncFunctionCallback<'cx, (R, $($T,)*)> for Func
         where
             Func: AsyncFn($($T,)*) -> R,
-            R: IntoHebiResultRaw + 'cx,
-            $($T: TryFromHebiValueRaw<'cx> + 'cx,)*
+            R: IntoHebiResult + 'cx,
+            $($T: TryFromHebiValue<'cx> + 'cx,)*
         {
             const ARITY: u8 = $count;
 
-            async unsafe fn call(&self, mut cx: Context<'cx>) -> Result<ValueRaw> {
+            async fn call(&self, cx: &mut Context<'cx>) -> Result<ValueRaw> {
                 let [$($T,)*] = cx.args()?;
-                // SAFETY: rooted on the stack
                 let ($($T,)*) = (
-                    $(<$T as TryFromHebiValueRaw>::try_from_hebi_value_raw(&cx, $T)?,)*
+                    $(<$T as TryFromHebiValue>::try_from_hebi_value(cx, $T)?,)*
                 );
 
                 let result = (self)($($T,)*).await;
 
-                <R as IntoHebiResultRaw>::into_hebi_result_raw(result, &mut cx)
+                <R as IntoHebiResult>::into_hebi_result(result, cx)
             }
         }
     };
@@ -399,24 +361,23 @@ macro_rules! impl_native_async_function_callback {
 macro_rules! impl_try_into_hebi_args {
     ($count:literal, $($T:ident),*) => {
         #[allow(non_snake_case)]
-        unsafe impl<$($T),*> TryIntoHebiArgs for ($($T,)*)
+        impl<$($T),*> TryIntoHebiArgs for ($($T,)*)
         where
-            $($T: TryIntoHebiValueRaw,)*
+            $($T: TryIntoHebiValue,)*
         {
             const LEN: u8 = $count;
 
-            unsafe fn try_into_hebi_args(self, cx: &mut Context<'_>) -> Result<()> {
-                let sp = cx.sp();
+            fn try_into_hebi_args(self, cx: &mut Context<'_>) -> Result<()> {
                 let ($($T,)*) = self;
 
                 #[allow(unused_mut)]
-                let mut i = 1u8; // ret is at 0, args are 1..1+N
+                let mut index = 0u8;
                 $(
-                    let r = unsafe { $crate::codegen::opcodes::Reg::new_unchecked(i) };
-                    *sp.at(r) = <$T as TryIntoHebiValueRaw>::try_into_hebi_value_raw($T, cx)?;
-                    i += 1;
+                    let val = <$T as TryIntoHebiValue>::try_into_hebi_value($T, cx)?;
+                    cx.set_arg(index, val);
+                    index += 1;
                 )*
-                let _ = i;
+                let _ = index;
 
                 Ok(())
             }
@@ -428,511 +389,395 @@ all_the_tuples!(impl_native_function_callback);
 all_the_tuples!(impl_native_async_function_callback);
 all_the_tuples!(impl_try_into_hebi_args);
 
-////////////////////////////////// impls //////////////////////////////////
-
-impl<T: TryIntoHebiValueRaw> IntoHebiResultRaw for T {
+impl<T: TryIntoHebiValue> IntoHebiResult for T {
     #[inline]
-    unsafe fn into_hebi_result_raw(self, cx: &mut Context<'_>) -> Result<ValueRaw> {
-        <T as TryIntoHebiValueRaw>::try_into_hebi_value_raw(self, cx)
+    fn into_hebi_result(self, cx: &mut Context<'_>) -> Result<ValueRaw> {
+        self.try_into_hebi_value(cx)
     }
 }
 
-impl<T: TryIntoHebiValueRaw> IntoHebiResultRaw for Result<T> {
+impl<T: TryIntoHebiValue> IntoHebiResult for Result<T> {
     #[inline]
-    unsafe fn into_hebi_result_raw(self, cx: &mut Context<'_>) -> Result<ValueRaw> {
-        self.and_then(|v| <T as TryIntoHebiValueRaw>::try_into_hebi_value_raw(v, cx))
+    fn into_hebi_result(self, cx: &mut Context<'_>) -> Result<ValueRaw> {
+        self.and_then(|val| val.try_into_hebi_value(cx))
     }
 }
 
-impl TryIntoHebiValueRaw for () {
+impl TryIntoHebiValue for () {
     #[inline]
-    unsafe fn try_into_hebi_value_raw(self, cx: &mut Context<'_>) -> Result<ValueRaw> {
+    fn try_into_hebi_value(self, _: &mut Context<'_>) -> Result<ValueRaw> {
         Ok(ValueRaw::Nil)
     }
 }
 
-impl TryIntoHebiValueRaw for bool {
+impl TryIntoHebiValue for bool {
     #[inline]
-    unsafe fn try_into_hebi_value_raw(self, cx: &mut Context<'_>) -> Result<ValueRaw> {
+    fn try_into_hebi_value(self, _: &mut Context<'_>) -> Result<ValueRaw> {
         Ok(ValueRaw::Bool(self))
     }
 }
 
-impl TryIntoHebiValueRaw for i64 {
+impl TryIntoHebiValue for i64 {
     #[inline]
-    unsafe fn try_into_hebi_value_raw(self, cx: &mut Context<'_>) -> Result<ValueRaw> {
+    fn try_into_hebi_value(self, _: &mut Context<'_>) -> Result<ValueRaw> {
         Ok(ValueRaw::Int(self))
     }
 }
 
-impl TryIntoHebiValueRaw for f64 {
+impl TryIntoHebiValue for f64 {
     #[inline]
-    unsafe fn try_into_hebi_value_raw(self, cx: &mut Context<'_>) -> Result<ValueRaw> {
+    fn try_into_hebi_value(self, _: &mut Context<'_>) -> Result<ValueRaw> {
         Ok(ValueRaw::Float(self))
     }
 }
 
-impl TryIntoHebiValueRaw for &'static str {
+impl TryIntoHebiValue for &'static str {
     #[inline]
-    unsafe fn try_into_hebi_value_raw(self, cx: &mut Context<'_>) -> Result<ValueRaw> {
+    fn try_into_hebi_value(self, cx: &mut Context<'_>) -> Result<ValueRaw> {
         // TODO: string interning
-
-        let ptr = crate::value::Str::alloc(cx.heap_mut(), self);
-        Ok(ValueRaw::Object(ptr.as_any()))
+        let local = cx.new_str(self);
+        Ok(ValueRaw::Str(local.id()))
     }
 }
 
-impl TryIntoHebiValueRaw for String {
+impl TryIntoHebiValue for String {
     #[inline]
-    unsafe fn try_into_hebi_value_raw(self, cx: &mut Context<'_>) -> Result<ValueRaw> {
+    fn try_into_hebi_value(self, cx: &mut Context<'_>) -> Result<ValueRaw> {
         // TODO: string interning
-
-        let ptr = crate::value::Str::alloc(cx.heap_mut(), self.as_str());
-        Ok(ValueRaw::Object(ptr.as_any()))
+        let local = cx.new_str(self.as_str());
+        Ok(ValueRaw::Str(local.id()))
     }
 }
 
-impl<T: TryIntoHebiValueRaw> TryIntoHebiValueRaw for Vec<T> {
+impl<T: TryIntoHebiValue> TryIntoHebiValue for Vec<T> {
     #[inline]
-    unsafe fn try_into_hebi_value_raw(self, cx: &mut Context<'_>) -> Result<ValueRaw> {
-        let ptr = crate::value::List::alloc_zeroed(cx.heap_mut(), self.len());
-        for (index, value) in self.into_iter().enumerate() {
-            let value = T::try_into_hebi_value_raw(value, cx)?;
-            ptr.as_mut().set_raw_unchecked(index, value);
+    fn try_into_hebi_value(self, cx: &mut Context<'_>) -> Result<ValueRaw> {
+        let list = cx.new_list_zeroed(self.len());
+        for (index, item) in self.into_iter().enumerate() {
+            let raw = item.try_into_hebi_value(cx)?;
+            list.as_mut(cx.heap_mut())
+                .set_raw(index, raw)
+                .expect("index is within pre-allocated list length");
         }
-        Ok(ValueRaw::Object(ptr.as_any()))
+        Ok(ValueRaw::List(list.id()))
     }
 }
 
-impl TryIntoHebiValueRaw for ValueRoot<'_> {
+impl TryIntoHebiValue for ValueRoot {
     #[inline]
-    unsafe fn try_into_hebi_value_raw(self, cx: &mut Context<'_>) -> Result<ValueRaw> {
+    fn try_into_hebi_value(self, _: &mut Context<'_>) -> Result<ValueRaw> {
         Ok(self.raw())
     }
 }
 
-impl TryIntoHebiValueRaw for &ValueRoot<'_> {
+impl TryIntoHebiValue for &ValueRoot {
     #[inline]
-    unsafe fn try_into_hebi_value_raw(self, cx: &mut Context<'_>) -> Result<ValueRaw> {
+    fn try_into_hebi_value(self, _: &mut Context<'_>) -> Result<ValueRaw> {
         Ok(self.raw())
     }
 }
 
-impl TryIntoHebiValueRaw for GcAnyRoot<'_> {
+impl TryIntoHebiValue for AnyRoot {
     #[inline]
-    unsafe fn try_into_hebi_value_raw(self, cx: &mut Context<'_>) -> Result<ValueRaw> {
-        Ok(ValueRaw::Object(self.as_ptr()))
+    fn try_into_hebi_value(self, _: &mut Context<'_>) -> Result<ValueRaw> {
+        Ok(self.any_id().into_value_raw())
     }
 }
 
-impl TryIntoHebiValueRaw for &GcAnyRoot<'_> {
+impl TryIntoHebiValue for &AnyRoot {
     #[inline]
-    unsafe fn try_into_hebi_value_raw(self, cx: &mut Context<'_>) -> Result<ValueRaw> {
-        Ok(ValueRaw::Object(self.as_ptr()))
+    fn try_into_hebi_value(self, _: &mut Context<'_>) -> Result<ValueRaw> {
+        Ok(self.any_id().into_value_raw())
     }
 }
 
-impl<T: Trace> TryIntoHebiValueRaw for GcRoot<'_, T> {
+impl<T: Managed> TryIntoHebiValue for Root<T> {
     #[inline]
-    unsafe fn try_into_hebi_value_raw(self, cx: &mut Context<'_>) -> Result<ValueRaw> {
-        Ok(ValueRaw::Object(self.as_ptr().as_any()))
+    fn try_into_hebi_value(self, _: &mut Context<'_>) -> Result<ValueRaw> {
+        Ok(T::into_value_raw(self.id()))
     }
 }
 
-impl<T: Trace> TryIntoHebiValueRaw for &GcRoot<'_, T> {
+impl<T: Managed> TryIntoHebiValue for &Root<T> {
     #[inline]
-    unsafe fn try_into_hebi_value_raw(self, cx: &mut Context<'_>) -> Result<ValueRaw> {
-        Ok(ValueRaw::Object(self.as_ptr().as_any()))
+    fn try_into_hebi_value(self, _: &mut Context<'_>) -> Result<ValueRaw> {
+        Ok(T::into_value_raw(self.id()))
     }
 }
 
-impl<'a, T: Trace> TryIntoHebiValueRaw for Param<'a, T> {
+impl<T: Managed> TryIntoHebiValue for Local<'_, T> {
     #[inline]
-    unsafe fn try_into_hebi_value_raw(self, cx: &mut Context<'_>) -> Result<ValueRaw> {
-        Ok(ValueRaw::Object(self.ptr.as_any()))
+    fn try_into_hebi_value(self, _: &mut Context<'_>) -> Result<ValueRaw> {
+        Ok(T::into_value_raw(self.id()))
     }
 }
 
-impl<'a, T: ExternData> TryIntoHebiValueRaw for Extern<'a, T> {
+impl<T: ExternData> TryIntoHebiValue for Extern<'_, T> {
     #[inline]
-    unsafe fn try_into_hebi_value_raw(self, cx: &mut Context<'_>) -> Result<ValueRaw> {
-        Ok(ValueRaw::Object(self.ptr.as_any()))
+    fn try_into_hebi_value(self, _: &mut Context<'_>) -> Result<ValueRaw> {
+        Ok(ValueRaw::Extern(self.inner.id()))
     }
 }
 
-impl<'a> TryIntoHebiValueRaw for Any<'a> {
+impl TryIntoHebiValue for AnyLocal<'_> {
     #[inline]
-    unsafe fn try_into_hebi_value_raw(self, cx: &mut Context<'_>) -> Result<ValueRaw> {
-        Ok(ValueRaw::Object(self.ptr))
+    fn try_into_hebi_value(self, _: &mut Context<'_>) -> Result<ValueRaw> {
+        Ok(self.any_id().into_value_raw())
     }
 }
 
-impl<'a> TryIntoHebiValueRaw for Value<'a> {
+impl TryIntoHebiValue for Value<'_> {
     #[inline]
-    unsafe fn try_into_hebi_value_raw(self, cx: &mut Context<'_>) -> Result<ValueRaw> {
+    fn try_into_hebi_value(self, _: &mut Context<'_>) -> Result<ValueRaw> {
         Ok(self.raw())
     }
 }
 
 type Invariant<T> = PhantomData<fn(T) -> T>;
-type InvariantLifetime<'a> = Invariant<&'a ()>;
 
+/// A typed handle to an [`ExternAny`] holding `T`, rooted in handle scope `'a`.
 pub struct Extern<'a, T: ExternData> {
-    ptr: GcPtr<ExternAny>,
+    inner: Local<'a, ExternAny>,
     _marker: Invariant<T>,
-    _lifetime: InvariantLifetime<'a>,
 }
+
+impl<'a, T: ExternData> Clone for Extern<'a, T> {
+    #[inline]
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<'a, T: ExternData> Copy for Extern<'a, T> {}
 
 impl<'a, T: ExternData> Extern<'a, T> {
     #[inline]
-    pub fn as_ptr(&self) -> GcPtr<ExternAny> {
-        self.ptr
+    pub fn as_local(self) -> Local<'a, ExternAny> {
+        self.inner
     }
 
     #[inline]
-    pub fn as_ref<'v>(&'v self, heap: &'v Heap) -> &'v T {
-        // SAFETY:
-        // - The lifetime of the resulting reference is restricted to `'v`,
-        //   which borrows the heap.
-        // - Type check already happened upon construction.
-        unsafe { ExternAny::cast_ref_raw(self.ptr).unwrap_unchecked() }
+    pub fn as_ref<'h>(self, heap: &'h Heap) -> &'h T {
+        self.inner
+            .as_ref(heap)
+            .cast_ref::<T>()
+            .expect("Extern<T> type was validated on construction")
     }
 
     #[inline]
-    pub fn as_mut<'v>(&'v self, heap: &'v mut Heap) -> &'v mut T {
-        // SAFETY:
-        // - The lifetime of the resulting reference is restricted to `'v`,
-        //   which uniquely borrows the heap.
-        // - Type check already happened upon construction.
-        unsafe { ExternAny::cast_mut_raw(self.ptr).unwrap_unchecked() }
+    pub fn as_mut<'h>(self, heap: &'h mut Heap) -> &'h mut T {
+        self.inner
+            .as_mut(heap)
+            .cast_mut::<T>()
+            .expect("Extern<T> type was validated on construction")
     }
 }
 
-/// A direct reference to a parameter.
-///
-/// Used in place of types like `GcRoot` and `GcRef` in
-/// native function parameters. Behaves exactly like a
-/// `GcRoot`
-pub struct Param<'a, T: Sized + 'static> {
-    ptr: GcPtr<T>,
-
-    #[cfg(debug_assertions)]
-    heap_id: crate::gc::HeapId,
-    _lifetime: InvariantLifetime<'a>,
-}
-
-impl<'a, T: Trace> Param<'a, T> {
-    #[inline]
-    pub fn as_ptr(&self) -> GcPtr<T> {
-        self.ptr
-    }
-
-    #[inline]
-    pub fn as_ref<'v>(&'v self, heap: &'v Heap) -> GcRef<'v, T> {
-        #[cfg(debug_assertions)]
-        debug_assert!(heap.id() == self.heap_id);
-
-        unsafe { self.ptr.as_ref() }
-    }
-
-    #[inline]
-    pub fn as_mut<'v>(&'v mut self, heap: &'v mut Heap) -> GcRefMut<'v, T> {
-        #[cfg(debug_assertions)]
-        debug_assert!(heap.id() == self.heap_id);
-
-        unsafe { self.ptr.as_mut() }
-    }
-}
-
-pub struct Any<'a> {
-    ptr: GcAnyPtr,
-
-    #[cfg(debug_assertions)]
-    heap_id: crate::gc::HeapId,
-    _lifetime: InvariantLifetime<'a>,
-}
-
-impl<'a> Any<'a> {
-    #[inline]
-    pub(crate) unsafe fn from_ptr(ptr: GcAnyPtr, heap: &Heap) -> Self {
-        Self {
-            ptr,
-
-            #[cfg(debug_assertions)]
-            heap_id: heap.id(),
-            _lifetime: PhantomData,
-        }
-    }
-
-    #[inline]
-    pub fn as_ptr(&self) -> GcAnyPtr {
-        self.ptr
-    }
-
-    #[inline]
-    pub fn as_ref<'v>(&'v self, heap: &'v Heap) -> GcAnyRef<'v> {
-        #[cfg(debug_assertions)]
-        debug_assert!(heap.id() == self.heap_id);
-
-        // SAFETY: rooted by stack
-        unsafe { self.ptr.as_ref() }
-    }
-
-    #[inline]
-    pub fn as_mut<'v>(&'v self, heap: &'v mut Heap) -> GcAnyRefMut<'v> {
-        #[cfg(debug_assertions)]
-        debug_assert!(heap.id() == self.heap_id);
-
-        // SAFETY: rooted by stack
-        unsafe { self.ptr.as_mut() }
-    }
-
-    #[inline]
-    pub fn is<T: Trace>(&self) -> bool {
-        // SAFETY: rooted by stack
-        unsafe { self.ptr.is::<T>() }
-    }
-
-    #[inline]
-    pub fn cast<T: Trace>(&self) -> Option<Param<'a, T>> {
-        // SAFETY: rooted by stack
-        if !self.is::<T>() {
-            return None;
-        }
-
-        Some(unsafe { self.cast_unchecked() })
-    }
-
-    #[inline]
-    pub unsafe fn cast_unchecked<T: Trace>(&self) -> Param<'a, T> {
-        Param {
-            ptr: self.ptr.cast_unchecked(),
-
-            #[cfg(debug_assertions)]
-            heap_id: self.heap_id,
-            _lifetime: PhantomData,
-        }
-    }
-
-    #[inline]
-    pub fn type_name(&self) -> &'static str {
-        // SAFETY: rooted by stack
-        unsafe { self.ptr.type_name() }
-    }
-}
-
-#[derive(Default)]
-#[repr(C, u64)]
+/// A Hebi value rooted in handle scope `'a`.
+#[derive(Default, Clone, Copy)]
 pub enum Value<'a> {
     #[default]
-    Nil = 0,
-    Bool(bool) = 1,
-    Int(i64) = 2,
-    Float(f64) = 3,
-    Object(Any<'a>),
+    Nil,
+    Bool(bool),
+    Int(i64),
+    Float(f64),
+    Object(AnyLocal<'a>),
 }
 
 impl<'a> Value<'a> {
     #[inline]
-    pub(crate) unsafe fn from_raw(v: ValueRaw, heap: &Heap) -> Self {
-        match v {
+    pub(crate) fn from_raw(raw: ValueRaw, heap_id: u64) -> Self {
+        match raw {
             ValueRaw::Nil => Value::Nil,
-            ValueRaw::Bool(v) => Value::Bool(v),
-            ValueRaw::Int(v) => Value::Int(v),
-            ValueRaw::Float(v) => Value::Float(v),
-            ValueRaw::Object(v) => Value::Object(Any::from_ptr(v, heap)),
+            ValueRaw::Bool(val) => Value::Bool(val),
+            ValueRaw::Int(val) => Value::Int(val),
+            ValueRaw::Float(val) => Value::Float(val),
+            other => {
+                let any = other.as_any_id().expect("non-primitive value has an AnyId");
+                Value::Object(AnyLocal::from_id(any, heap_id))
+            }
         }
     }
 
     #[inline]
-    pub fn raw(&self) -> ValueRaw {
+    pub(crate) fn raw(self) -> ValueRaw {
         match self {
             Value::Nil => ValueRaw::Nil,
-            Value::Bool(v) => ValueRaw::Bool(*v),
-            Value::Int(v) => ValueRaw::Int(*v),
-            Value::Float(v) => ValueRaw::Float(*v),
-            Value::Object(v) => ValueRaw::Object(v.as_ptr()),
+            Value::Bool(val) => ValueRaw::Bool(val),
+            Value::Int(val) => ValueRaw::Int(val),
+            Value::Float(val) => ValueRaw::Float(val),
+            Value::Object(obj) => obj.any_id().into_value_raw(),
         }
     }
 
     #[inline]
-    pub fn as_ref<'v>(&'v self, heap: &'v Heap) -> ValueRef<'v> {
-        // SAFETY: rooted by stack, shared access gated by `heap`
-        unsafe { self.raw().as_ref() }
+    pub fn as_ref<'h>(self, heap: &'h Heap) -> ValueRef<'h> {
+        if let Value::Object(obj) = self {
+            assert_eq!(obj.heap_id(), heap.id(), "Value used with a different Heap");
+        }
+        ValueRef::from_raw(heap, self.raw())
     }
 
     #[inline]
-    pub fn coerce_bool(&self) -> bool {
+    pub fn coerce_bool(self) -> bool {
         self.raw().coerce_bool()
     }
 
     #[inline]
-    pub fn type_name(&self) -> &'static str {
-        // SAFETY: rooted by stack
-        unsafe { self.raw().type_name() }
+    pub fn type_name(self) -> &'static str {
+        self.raw().type_name()
     }
 
     #[inline]
-    pub fn into_object<T: Trace>(self) -> Option<Param<'a, T>> {
+    pub fn into_object<T: Managed>(self) -> Option<Local<'a, T>> {
         match self {
-            Value::Object(gc) => gc.cast(),
+            Value::Object(obj) => obj.cast(),
             _ => None,
         }
     }
 
     #[inline]
-    pub fn root<'u, 'v>(self, heap: &mut Heap, root: GcUninitRoot<'u>) -> ValueRoot<'u> {
-        // SAFETY: rooted by stack
-        unsafe { self.raw().root(heap, root) }
-    }
-}
-
-/// Marker for a return value passed through the stack.
-#[must_use = "must be returned"]
-pub struct Ret<'a> {
-    _lifetime: InvariantLifetime<'a>,
-}
-
-impl Ret<'_> {
-    pub(crate) unsafe fn new() -> Self {
-        Self {
-            _lifetime: PhantomData,
+    pub fn root(self, heap: &mut Heap) -> ValueRoot {
+        if let Value::Object(obj) = self {
+            assert_eq!(obj.heap_id(), heap.id(), "Value used with a different Heap");
         }
+        heap.root_value(self.raw())
     }
 }
 
-impl<'a> TryIntoHebiValueRaw for Ret<'a> {
-    unsafe fn try_into_hebi_value_raw(self, cx: &mut Context<'_>) -> Result<ValueRaw> {
-        Ok(*cx.sp().ret())
-    }
-}
-
-// TODO: passing `GcRef` into host functions is unsound.
-// even though they _are_ rooted, it's possible to create
-// aliased unique references.
-// there needs to be some type which is just a `GcRef`,
-// but requires `heap` access to actually dereference.
-// something "rooted by the stack", essentially.
-
-impl<'a, T: Trace> TryFromHebiValueRaw<'a> for Param<'a, T> {
+impl<'a, T: Managed> From<Local<'a, T>> for Value<'a> {
     #[inline]
-    unsafe fn try_from_hebi_value_raw(cx: &Context<'a>, value: ValueRaw) -> Result<Self> {
-        let value = Any::try_from_hebi_value_raw(cx, value)?;
-        let Some(value) = value.cast::<T>() else {
-            return Err(mismatched_type_error(
-                T::vtable().type_name,
-                &ValueRaw::Object(value.as_ptr()),
-            ));
+    fn from(local: Local<'a, T>) -> Self {
+        Value::Object(local.as_any())
+    }
+}
+
+impl<'a> From<AnyLocal<'a>> for Value<'a> {
+    #[inline]
+    fn from(local: AnyLocal<'a>) -> Self {
+        Value::Object(local)
+    }
+}
+
+impl<'a, T: ExternData> From<Extern<'a, T>> for Value<'a> {
+    #[inline]
+    fn from(ext: Extern<'a, T>) -> Self {
+        Value::Object(ext.inner.as_any())
+    }
+}
+
+impl<'a, T: Managed> TryFromHebiValue<'a> for Local<'a, T> {
+    #[inline]
+    fn try_from_hebi_value(cx: &Context<'a>, value: ValueRaw) -> Result<Self> {
+        let any = AnyLocal::try_from_hebi_value(cx, value)?;
+        let Some(local) = any.cast::<T>() else {
+            return Err(mismatched_type_error(T::TYPE_NAME, value));
         };
-        Ok(value)
+        Ok(local)
     }
 }
 
-impl<'a, T: ExternData> TryFromHebiValueRaw<'a> for Extern<'a, T> {
+impl<'a, T: ExternData> TryFromHebiValue<'a> for Extern<'a, T> {
     #[inline]
-    unsafe fn try_from_hebi_value_raw(cx: &Context<'a>, value: ValueRaw) -> Result<Self> {
-        let value = Param::<ExternAny>::try_from_hebi_value_raw(cx, value)?;
-        value.as_ref(cx).is::<T>()?;
+    fn try_from_hebi_value(cx: &Context<'a>, value: ValueRaw) -> Result<Self> {
+        let local = Local::<ExternAny>::try_from_hebi_value(cx, value)?;
+        local.as_ref(cx.heap()).is::<T>()?;
         Ok(Self {
-            ptr: value.ptr,
+            inner: local,
             _marker: PhantomData,
-            _lifetime: PhantomData,
         })
     }
 }
 
-impl<'a> TryFromHebiValueRaw<'a> for Any<'a> {
+impl<'a> TryFromHebiValue<'a> for AnyLocal<'a> {
     #[inline]
-    unsafe fn try_from_hebi_value_raw(cx: &Context<'a>, value: ValueRaw) -> Result<Self> {
-        let value = Value::try_from_hebi_value_raw(cx, value)?;
-        let Value::Object(value) = value else {
-            return Err(mismatched_type_error("Object", &value.raw()));
+    fn try_from_hebi_value(cx: &Context<'a>, value: ValueRaw) -> Result<Self> {
+        let Some(any) = value.as_any_id() else {
+            return Err(mismatched_type_error("Object", value));
         };
-        Ok(value)
+        Ok(AnyLocal::from_id(any, cx.heap().id()))
     }
 }
 
-impl<'a> TryFromHebiValueRaw<'a> for Value<'a> {
+impl<'a> TryFromHebiValue<'a> for Value<'a> {
     #[inline]
-    unsafe fn try_from_hebi_value_raw(cx: &Context<'a>, value: ValueRaw) -> Result<Self> {
-        Ok(Value::from_raw(value, cx.heap()))
+    fn try_from_hebi_value(cx: &Context<'a>, value: ValueRaw) -> Result<Self> {
+        Ok(Value::from_raw(value, cx.heap().id()))
     }
 }
 
 #[cold]
-unsafe fn mismatched_type_error(expected: &'static str, actual: &ValueRaw) -> Error {
+fn mismatched_type_error(expected: &'static str, actual: ValueRaw) -> Error {
     error(format!(
         "mismatched type, expected {expected} got {}",
         actual.type_name()
     ))
 }
 
-impl<'a> TryFromHebiValueRaw<'a> for () {
+impl<'a> TryFromHebiValue<'a> for () {
     #[inline]
-    unsafe fn try_from_hebi_value_raw(cx: &Context<'a>, value: ValueRaw) -> Result<Self> {
+    fn try_from_hebi_value(_: &Context<'a>, value: ValueRaw) -> Result<Self> {
         match value {
             ValueRaw::Nil => Ok(()),
-            v => Err(mismatched_type_error("Nil", &v)),
+            other => Err(mismatched_type_error("Nil", other)),
         }
     }
 }
 
-impl<'a> TryFromHebiValueRaw<'a> for bool {
+impl<'a> TryFromHebiValue<'a> for bool {
     #[inline]
-    unsafe fn try_from_hebi_value_raw(cx: &Context<'a>, value: ValueRaw) -> Result<Self> {
+    fn try_from_hebi_value(_: &Context<'a>, value: ValueRaw) -> Result<Self> {
         match value {
-            ValueRaw::Bool(v) => Ok(v),
-            v => Err(mismatched_type_error("Bool", &v)),
+            ValueRaw::Bool(val) => Ok(val),
+            other => Err(mismatched_type_error("Bool", other)),
         }
     }
 }
 
-impl<'a> TryFromHebiValueRaw<'a> for i64 {
+impl<'a> TryFromHebiValue<'a> for i64 {
     #[inline]
-    unsafe fn try_from_hebi_value_raw(cx: &Context<'a>, value: ValueRaw) -> Result<Self> {
+    fn try_from_hebi_value(_: &Context<'a>, value: ValueRaw) -> Result<Self> {
         match value {
-            ValueRaw::Int(v) => Ok(v),
-            ValueRaw::Float(v) => Ok(v as i64),
-            v => Err(mismatched_type_error("Int|Float", &v)),
+            ValueRaw::Int(val) => Ok(val),
+            ValueRaw::Float(val) => Ok(val as i64),
+            other => Err(mismatched_type_error("Int|Float", other)),
         }
     }
 }
 
-impl<'a> TryFromHebiValueRaw<'a> for f64 {
+impl<'a> TryFromHebiValue<'a> for f64 {
     #[inline]
-    unsafe fn try_from_hebi_value_raw(cx: &Context<'a>, value: ValueRaw) -> Result<Self> {
+    fn try_from_hebi_value(_: &Context<'a>, value: ValueRaw) -> Result<Self> {
         match value {
-            ValueRaw::Float(v) => Ok(v),
-            ValueRaw::Int(v) => Ok(v as f64),
-            v => Err(mismatched_type_error("Int|Float", &v)),
+            ValueRaw::Float(val) => Ok(val),
+            ValueRaw::Int(val) => Ok(val as f64),
+            other => Err(mismatched_type_error("Int|Float", other)),
         }
     }
 }
 
-impl<'a> TryFromHebiValueRaw<'a> for String {
+impl<'a> TryFromHebiValue<'a> for String {
     #[inline]
-    unsafe fn try_from_hebi_value_raw(cx: &Context<'a>, value: ValueRaw) -> Result<Self> {
-        let Some(value) = value.into_object::<crate::value::Str>() else {
-            return Err(mismatched_type_error("Str", &value));
+    fn try_from_hebi_value(cx: &Context<'a>, value: ValueRaw) -> Result<Self> {
+        let Some(str_id) = value.into_object::<Str>() else {
+            return Err(mismatched_type_error("Str", value));
+        };
+        Ok(cx.heap().get(str_id).as_str().to_owned())
+    }
+}
+
+impl<'a, T: TryFromHebiValue<'a>> TryFromHebiValue<'a> for Vec<T> {
+    #[inline]
+    fn try_from_hebi_value(cx: &Context<'a>, value: ValueRaw) -> Result<Self> {
+        let Some(list_id) = value.into_object::<List>() else {
+            return Err(mismatched_type_error("List", value));
         };
 
-        Ok(value.as_ref().as_str().to_owned())
-    }
-}
-
-impl<'a, T: TryFromHebiValueRaw<'a>> TryFromHebiValueRaw<'a> for Vec<T> {
-    #[inline]
-    unsafe fn try_from_hebi_value_raw(cx: &Context<'a>, value: ValueRaw) -> Result<Self> {
-        let Some(list) = value.into_object::<crate::value::List>() else {
-            return Err(mismatched_type_error("List", &value));
-        };
-
-        let len = list.as_ref().len();
-        let mut out = Vec::with_capacity(len);
-        for (index, value) in list.as_ref().iter().enumerate() {
-            out.spare_capacity_mut()[index].write(T::try_from_hebi_value_raw(cx, value.raw())?);
+        let items = &cx.heap().get(list_id).items;
+        let mut out = Vec::with_capacity(items.len());
+        for &item in items {
+            out.push(T::try_from_hebi_value(cx, item)?);
         }
-        out.set_len(len);
         Ok(out)
     }
 }

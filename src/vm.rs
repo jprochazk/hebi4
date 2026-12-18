@@ -42,23 +42,21 @@
 //!
 //! That's as low-overhead as it gets, which is the ultimate goal here.
 
-#[macro_use]
 pub mod gc;
 
 mod array;
 pub mod value;
 
-use std::{marker::PhantomData, ptr::NonNull};
+use std::{marker::PhantomData, ptr::NonNull, rc::Rc};
 
 use array::{DynArray, DynStack};
-use gc::{GcPtr, Heap};
+use gc::{Heap, Id, Root, ValueRoot};
 use value::{List, ModuleProto, Str, Table};
 
 use crate::{
     codegen::opcodes::*,
     core::{RuntimeCoreLib, list::make_list_iter_raw},
     error::{Error, Result, error_span},
-    gc::GcAnyPtr,
     module::{self, ImportBinding},
     span::Span,
     value::module::ImportBindings,
@@ -67,7 +65,7 @@ use crate::{
         value::{
             Closure, Function, ValueRaw,
             closure::{ClosureProto, UpvalueDescriptor},
-            host_function::{Context, HostFunction},
+            host_function::{Context, HandleScopeGuard, HostFunction},
             module::{ImportProto, ModuleRegistry},
         },
         vm_guard::VmGuard,
@@ -110,56 +108,51 @@ impl Lp {
         self.0.offset(r).as_ptr()
     }
 
-    // note: these use pointer reads to avoid matching with an `unreachable` branch,
-    // which for some reason still generat branches
-    // TODO: could be made safer with some kind of enum `offset_of`
-
     #[inline(always)]
     pub(crate) unsafe fn int_or_float_unchecked(self, r: impl LpIdx) -> ValueRaw {
-        let v = self._at(r.idx());
-
-        debug_assert!(matches!(&*v, ValueRaw::Int(..) | ValueRaw::Float(..)));
-        v.cast::<ValueRaw>().read()
+        let v = *self._at(r.idx());
+        debug_assert!(matches!(v, ValueRaw::Int(..) | ValueRaw::Float(..)));
+        v
     }
 
     #[inline(always)]
     pub(crate) unsafe fn int_unchecked(self, r: impl LpIdx) -> i64 {
-        let v = self._at(r.idx());
-
-        debug_assert!(matches!(&*v, ValueRaw::Int(..)));
-        v.cast::<u64>().add(1).cast::<i64>().read()
+        match *self._at(r.idx()) {
+            ValueRaw::Int(v) => v,
+            _ => core::hint::unreachable_unchecked(),
+        }
     }
 
     #[inline(always)]
     pub(crate) unsafe fn float_unchecked(self, r: impl LpIdx) -> f64 {
-        let v = self._at(r.idx());
-
-        debug_assert!(matches!(&*v, ValueRaw::Float(..)));
-        v.cast::<u64>().add(1).cast::<f64>().read()
+        match *self._at(r.idx()) {
+            ValueRaw::Float(v) => v,
+            _ => core::hint::unreachable_unchecked(),
+        }
     }
 
     #[inline(always)]
-    pub(crate) unsafe fn str_unchecked(self, r: impl LpIdx) -> GcPtr<Str> {
-        let v = self._at(r.idx());
-
-        debug_assert!(matches!(&*v, ValueRaw::Object(gc) if gc.is::<Str>()));
-        v.cast::<u64>().add(1).cast::<GcPtr<Str>>().read()
+    pub(crate) unsafe fn str_unchecked(self, r: impl LpIdx) -> Id<Str> {
+        match *self._at(r.idx()) {
+            ValueRaw::Str(id) => id,
+            _ => core::hint::unreachable_unchecked(),
+        }
     }
 
     #[inline(always)]
-    pub(crate) unsafe fn closure_unchecked(self, r: impl LpIdx) -> GcPtr<ClosureProto> {
-        let v = self._at(r.idx());
-
-        debug_assert!(matches!(&*v, ValueRaw::Object(gc) if gc.is::<ClosureProto>()));
-        v.cast::<u64>().add(1).cast::<GcPtr<ClosureProto>>().read()
+    pub(crate) unsafe fn closure_unchecked(self, r: impl LpIdx) -> Id<ClosureProto> {
+        match *self._at(r.idx()) {
+            ValueRaw::ClosureProto(id) => id,
+            _ => core::hint::unreachable_unchecked(),
+        }
     }
 
     #[inline(always)]
-    pub(crate) unsafe fn import_proto_unchecked(self, r: impl LpIdx) -> GcPtr<ImportProto> {
-        let v = self._at(r.idx());
-
-        debug_assert!(matches!(&*v, ValueRaw::Object(gc) if gc.is::<ImportProto>()));
-        v.cast::<u64>().add(1).cast::<GcPtr<ImportProto>>().read()
+    pub(crate) unsafe fn import_proto_unchecked(self, r: impl LpIdx) -> Id<ImportProto> {
+        match *self._at(r.idx()) {
+            ValueRaw::ImportProto(id) => id,
+            _ => core::hint::unreachable_unchecked(),
+        }
     }
 }
 
@@ -203,9 +196,71 @@ impl Upvalues {
     }
 }
 
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Callee {
+    Host(Id<HostFunction>),
+    Script(Id<Function>),
+    Closure(Id<Closure>),
+}
+
+impl Callee {
+    #[inline]
+    pub(crate) fn into_host(self) -> Option<Id<HostFunction>> {
+        match self {
+            Callee::Host(id) => Some(id),
+            _ => None,
+        }
+    }
+
+    #[inline]
+    pub(crate) fn into_script_func(self, heap: &Heap) -> Option<Id<Function>> {
+        match self {
+            Callee::Script(id) => Some(id),
+            Callee::Closure(id) => Some(heap.get(id).func),
+            Callee::Host(_) => None,
+        }
+    }
+
+    #[inline]
+    pub(crate) fn into_closure(self) -> Option<Id<Closure>> {
+        match self {
+            Callee::Closure(id) => Some(id),
+            _ => None,
+        }
+    }
+
+    #[inline]
+    pub(crate) fn is_host(self) -> bool {
+        matches!(self, Callee::Host(_))
+    }
+
+    #[inline]
+    pub(crate) fn is_script(self) -> bool {
+        matches!(self, Callee::Script(_) | Callee::Closure(_))
+    }
+
+    #[inline]
+    pub(crate) fn name(self, heap: &Heap) -> Id<Str> {
+        match self {
+            Callee::Host(id) => heap.get(id).name,
+            Callee::Script(id) => heap.get(id).name,
+            Callee::Closure(id) => heap.get(heap.get(id).func).name,
+        }
+    }
+
+    #[inline]
+    pub(crate) fn stack_size(self, heap: &Heap) -> u8 {
+        match self {
+            Callee::Host(id) => 1 + heap.get(id).arity,
+            Callee::Script(id) => heap.get(id).nstack,
+            Callee::Closure(id) => heap.get(heap.get(id).func).nstack,
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 struct CallFrame {
-    callee: TaggedCalleePtr,
+    callee: Callee,
 
     /// Stack base of _this_ frame.
     stack_base: u32,
@@ -220,91 +275,29 @@ struct CallFrame {
 
 impl CallFrame {
     #[inline]
-    fn host(callee: GcPtr<HostFunction>, stack_base: u32, return_addr: u32) -> Self {
+    fn host(callee: Id<HostFunction>, stack_base: u32, return_addr: u32) -> Self {
         Self {
-            callee: TaggedCalleePtr::host(callee),
+            callee: Callee::Host(callee),
             stack_base,
             return_addr,
         }
     }
 
     #[inline]
-    fn script(callee: GcPtr<Function>, stack_base: u32, return_addr: u32) -> Self {
+    fn script(callee: Id<Function>, stack_base: u32, return_addr: u32) -> Self {
         Self {
-            callee: TaggedCalleePtr::script(callee),
+            callee: Callee::Script(callee),
             stack_base,
             return_addr,
         }
     }
-}
 
-use tagged_callee_ptr::TaggedCalleePtr;
-mod tagged_callee_ptr {
-    use super::*;
-    use crate::{gc::GcBox, tag::TaggedPtr};
-
-    #[derive(Clone, Copy)]
-    #[repr(transparent)]
-    pub struct TaggedCalleePtr(TaggedPtr<GcBox<()>>);
-
-    impl TaggedCalleePtr {
-        const HOST_TAG: usize = 1;
-        const SCRIPT_TAG: usize = 0;
-
-        #[inline]
-        pub fn host(callee: GcPtr<HostFunction>) -> Self {
-            let v = Self(TaggedPtr::new(
-                unsafe { callee.as_any().into_raw_gcbox() },
-                Self::HOST_TAG,
-            ));
-            debug_assert!(v.is_host());
-            v
-        }
-
-        #[inline]
-        pub fn script(callee: GcPtr<Function>) -> Self {
-            let v = Self(TaggedPtr::new(
-                unsafe { callee.as_any().into_raw_gcbox() },
-                Self::SCRIPT_TAG,
-            ));
-            debug_assert!(v.is_script());
-            v
-        }
-
-        #[inline]
-        pub fn into_host(self) -> Option<GcPtr<HostFunction>> {
-            if self.is_host() {
-                Some(unsafe { GcAnyPtr::from_raw_gcbox(self.0.ptr()).cast_unchecked() })
-            } else {
-                None
-            }
-        }
-
-        #[inline]
-        pub fn into_script(self) -> Option<GcPtr<Function>> {
-            if self.is_script() {
-                Some(unsafe { GcAnyPtr::from_raw_gcbox(self.0.ptr()).cast_unchecked() })
-            } else {
-                None
-            }
-        }
-
-        #[inline]
-        pub fn is_host(self) -> bool {
-            self.0.tag() == Self::HOST_TAG
-        }
-
-        #[inline]
-        pub fn is_script(self) -> bool {
-            self.0.tag() == Self::SCRIPT_TAG
-        }
-    }
-
-    impl std::fmt::Debug for TaggedCalleePtr {
-        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-            f.debug_tuple("TaggedCalleePtr")
-                .field(&self.0.tag())
-                .finish()
+    #[inline]
+    fn closure(callee: Id<Closure>, stack_base: u32, return_addr: u32) -> Self {
+        Self {
+            callee: Callee::Closure(callee),
+            stack_base,
+            return_addr,
         }
     }
 }
@@ -314,35 +307,8 @@ struct CallFramePtr(*mut CallFrame);
 
 impl CallFramePtr {
     #[inline]
-    unsafe fn raw(self) -> *mut CallFrame {
-        self.0
-    }
-
-    #[inline]
-    unsafe fn callee(self) -> TaggedCalleePtr {
+    unsafe fn callee(self) -> Callee {
         (*self.0).callee
-    }
-
-    #[inline]
-    unsafe fn name(self) -> GcPtr<Str> {
-        if let Some(callee) = (*self.0).callee.into_script() {
-            callee.as_ref().name
-        } else if let Some(callee) = (*self.0).callee.into_host() {
-            callee.as_ref().name
-        } else {
-            unreachable!()
-        }
-    }
-
-    #[inline]
-    unsafe fn stack_size(self) -> u8 {
-        if let Some(callee) = (*self.0).callee.into_script() {
-            callee.as_ref().nstack
-        } else if let Some(callee) = (*self.0).callee.into_host() {
-            1 + callee.as_ref().arity
-        } else {
-            unreachable!()
-        }
     }
 
     #[inline]
@@ -397,37 +363,31 @@ impl Vm {
     }
 
     #[inline]
-    unsafe fn get_function_in_current_module(self, id: FnId) -> GcPtr<Function> {
-        self.current_module()
-            .as_ref()
-            .get_function_unchecked(id)
-            .as_ptr()
+    unsafe fn get_function_in_current_module(self, id: FnId) -> Id<Function> {
+        let module = self.current_module();
+        (*self.heap()).get(module).get_function(id)
     }
 
     #[inline]
     unsafe fn var_in_current_module(self, idx: Mvar) -> *mut ValueRaw {
-        self.current_module()
-            .as_mut()
+        let module = self.current_module();
+        (*self.heap())
+            .get_mut(module)
             .module_vars
             .as_mut_ptr()
             .offset(idx.sz())
     }
 
     #[inline]
-    unsafe fn current_module(self) -> GcPtr<ModuleProto> {
+    unsafe fn current_module(self) -> Id<ModuleProto> {
         let module = (*self.0.as_ptr()).current_module;
         debug_assert!(module.is_some());
         module.unwrap_unchecked()
     }
 
     #[inline]
-    unsafe fn get_host_function(self, id: HostId) -> GcPtr<HostFunction> {
-        (*self.0.as_ptr())
-            .core
-            .functions
-            .as_mut_ptr()
-            .offset(id.sz())
-            .read()
+    unsafe fn get_host_function(self, id: HostId) -> Id<HostFunction> {
+        (*self.0.as_ptr()).core.functions[id.zx()]
     }
 
     #[inline]
@@ -446,9 +406,10 @@ impl Vm {
         debug_assert!(
             ptr.0
                 == Function::literals_raw(
+                    &*self.heap(),
                     self.current_frame()
                         .callee()
-                        .into_script()
+                        .into_script_func(&*self.heap())
                         .unwrap_unchecked(),
                 )
                 .0
@@ -458,20 +419,21 @@ impl Vm {
     }
 
     #[inline]
-    unsafe fn set_current_module_for(self, f: GcPtr<Function>) {
-        let module = f.as_ref().module().as_ptr();
+    unsafe fn set_current_module_for(self, func: Id<Function>) {
+        let module = (*self.heap()).get(func).module;
         (*self.0.as_ptr()).current_module = Some(module);
     }
 
     #[inline]
-    unsafe fn set_current_upvalues_for(self, f: GcPtr<Closure>) {
-        let upvalues = NonNull::new_unchecked(f.as_mut().upvalues.as_mut_ptr());
+    unsafe fn set_current_upvalues_for(self, closure: Id<Closure>) {
+        let upvalues =
+            NonNull::new_unchecked((*self.heap()).get_mut(closure).upvalues.as_mut_ptr());
         (*self.0.as_ptr()).current_upvalues = Some(Upvalues(upvalues));
     }
 
     #[inline]
-    unsafe fn set_current_literals_for(self, f: GcPtr<Function>) {
-        let literals = Function::literals_raw(f);
+    unsafe fn set_current_literals_for(self, func: Id<Function>) {
+        let literals = Function::literals_raw(&*self.heap(), func);
         (*self.0.as_ptr()).current_literals = Some(literals);
     }
 
@@ -547,11 +509,12 @@ impl Vm {
 
     #[inline]
     unsafe fn get_span(self, ip: Ip) -> Option<Span> {
+        let heap = &*self.heap();
         let callee = {
             let mut first_non_host_callee = None;
             for frame in self.call_frames().rev() {
                 let frame = CallFramePtr(frame);
-                if let Some(callee) = frame.callee().into_script() {
+                if let Some(callee) = frame.callee().into_script_func(heap) {
                     first_non_host_callee = Some(callee);
                     break;
                 }
@@ -559,8 +522,8 @@ impl Vm {
             first_non_host_callee?
         };
 
-        let pc = ip.offset_from_unsigned(Function::code_raw(callee));
-        match callee.as_ref().dbg() {
+        let pc = ip.offset_from_unsigned(Function::code_raw(heap, callee));
+        match heap.get(callee).dbg() {
             Some(dbg) => dbg.spans.get(pc).copied(),
             None => None,
         }
@@ -594,25 +557,83 @@ impl Vm {
     }
 
     #[inline]
-    unsafe fn entrypoint(self) -> GcPtr<HostFunction> {
+    unsafe fn entrypoint(self) -> Id<HostFunction> {
         (*self.0.as_ptr()).entrypoint
     }
 
     #[inline]
     #[cfg_attr(debug_assertions, track_caller)]
     unsafe fn maybe_gc(self) {
-        // TODO: GC thresholds
-        // for now, we always GC
-
-        self.full_gc();
+        if (*self.heap()).should_gc() {
+            self.full_gc();
+        }
     }
 
     #[cold]
     #[cfg_attr(debug_assertions, track_caller)]
     unsafe fn full_gc(self) {
-        let heap = &raw mut (*self.0.as_ptr()).heap;
-        let roots = VmRoots { state: self.0 };
-        Heap::collect_with_external_roots(heap, roots);
+        // NOTE: When adding new state, make sure to trace it as external roots!
+        fn _reminder(v: &VmState) {
+            let VmState {
+                heap,
+                registry,
+                core,
+                stdio,
+                stack,
+                frames,
+                current_module,
+                current_upvalues,
+                current_literals,
+                entrypoint,
+                error,
+                saved_ip,
+            } = todo!();
+        }
+
+        let state = &mut *self.0.as_ptr();
+        let stack_len = state.frames.top().map_or(0, |frame| {
+            let frame = *frame;
+            frame.stack_base as usize + frame.callee.stack_size(&state.heap) as usize
+        });
+
+        let frames = &state.frames;
+        let stack = &state.stack;
+        let registry = &state.registry;
+        let core = &state.core;
+        let entrypoint = state.entrypoint;
+        let current_module = state.current_module;
+
+        state.heap.collect_with_roots(|queue| {
+            // call stack (holds functions)
+            for frame in frames.iter() {
+                match frame.callee {
+                    Callee::Host(id) => queue.mark_id(id),
+                    Callee::Script(id) => queue.mark_id(id),
+                    Callee::Closure(id) => queue.mark_id(id),
+                }
+            }
+
+            // value stack (registers)
+            let sp = stack.offset(0);
+            for index in 0..stack_len {
+                queue.mark_value(sp.add(index).read());
+            }
+
+            queue.mark_id(entrypoint);
+
+            // modules
+            registry.trace(queue);
+            if let Some(module_id) = current_module {
+                queue.mark_id(module_id);
+            }
+
+            // core lib
+            core.trace(queue);
+        });
+
+        if stack_len > 0 {
+            state.stack.drain_to_end(stack_len);
+        }
     }
 }
 
@@ -905,34 +926,30 @@ unsafe fn lidx(vm: Vm, ip: Ip, args: Lidx, sp: Sp) -> Control {
     let dst = sp.at(args.dst());
     let target = *sp.at(args.target());
     let idx = *sp.at(args.idx());
+    let heap = &*vm.heap();
 
-    if let Some(list) = target.into_object::<List>() {
-        let ValueRaw::Int(idx) = idx else {
-            return invalid_array_index_error(ip, vm);
-        };
-        let idx = idx as usize;
-
-        // UNROOTED: reachable through the stack
-        let Some(value) = list.as_ref().get(idx) else {
-            return index_out_of_bounds_error(ip, vm);
-        };
-
-        *dst = value.raw();
-    } else if let Some(table) = target.into_object::<Table>() {
-        let Some(key) = idx.into_object::<Str>() else {
-            return invalid_table_key_error(ip, vm);
-        };
-
-        // UNROOTED: reachable through the stack
-        // TODO: inline caching
-        let Some(value) = table.as_ref().get(key.as_ref()) else {
-            return missing_key_error(ip, vm);
-        };
-
-        *dst = value.raw();
-    } else {
-        return not_indexable_error(ip, vm);
-    };
+    match target {
+        ValueRaw::List(list_id) => {
+            let ValueRaw::Int(idx) = idx else {
+                return invalid_array_index_error(ip, vm);
+            };
+            let Some(value) = heap.get(list_id).get_raw(idx as usize) else {
+                return index_out_of_bounds_error(ip, vm);
+            };
+            *dst = value;
+        }
+        ValueRaw::Table(table_id) => {
+            let ValueRaw::Str(key_id) = idx else {
+                return invalid_table_key_error(ip, vm);
+            };
+            // TODO: inline caching
+            let Some(value) = heap.get(table_id).get_raw(heap, key_id) else {
+                return missing_key_error(ip, vm);
+            };
+            *dst = value;
+        }
+        _ => return not_indexable_error(ip, vm),
+    }
 
     dispatch_next(vm, ip, sp)
 }
@@ -943,16 +960,15 @@ unsafe fn lidxn(vm: Vm, ip: Ip, args: Lidxn, sp: Sp) -> Control {
     let list = *sp.at(args.target());
     let idx = vm.current_literals().int_unchecked(args.idx()) as usize;
 
-    let Some(list) = list.into_object::<List>() else {
+    let ValueRaw::List(list_id) = list else {
         return not_a_list_error(ip, vm);
     };
 
-    // UNROOTED: reachable through the stack
-    let Some(value) = list.as_ref().get(idx) else {
+    let Some(value) = (*vm.heap()).get(list_id).get_raw(idx) else {
         return index_out_of_bounds_error(ip, vm);
     };
 
-    *dst = value.raw();
+    *dst = value;
 
     dispatch_next(vm, ip, sp)
 }
@@ -962,31 +978,26 @@ unsafe fn sidx(vm: Vm, ip: Ip, args: Sidx, sp: Sp) -> Control {
     let target = *sp.at(args.target());
     let idx = *sp.at(args.idx());
     let src = *sp.at(args.src());
+    let heap = &mut *vm.heap();
 
-    if let Some(list) = target.into_object::<List>() {
-        let ValueRaw::Int(idx) = idx else {
-            return invalid_array_index_error(ip, vm);
-        };
-        let idx = idx as usize;
-
-        // UNROOTED: reachable through the stack
-        let len = list.as_ref().len();
-        if idx >= len {
-            return index_out_of_bounds_error(ip, vm);
+    match target {
+        ValueRaw::List(list_id) => {
+            let ValueRaw::Int(idx) = idx else {
+                return invalid_array_index_error(ip, vm);
+            };
+            if heap.get_mut(list_id).set_raw(idx as usize, src).is_err() {
+                return index_out_of_bounds_error(ip, vm);
+            }
         }
-
-        list.as_mut().set_raw_unchecked(idx, src);
-    } else if let Some(table) = target.into_object::<Table>() {
-        let Some(key) = idx.into_object::<Str>() else {
-            return invalid_table_key_error(ip, vm);
-        };
-
-        // UNROOTED: reachable through the stack
-        // TODO: inline caching
-        table.as_mut().insert_raw(key, src);
-    } else {
-        return not_indexable_error(ip, vm);
-    };
+        ValueRaw::Table(table_id) => {
+            let ValueRaw::Str(key_id) = idx else {
+                return invalid_table_key_error(ip, vm);
+            };
+            // TODO: inline caching
+            Table::insert_raw(heap, table_id, key_id, src);
+        }
+        _ => return not_indexable_error(ip, vm),
+    }
 
     dispatch_next(vm, ip, sp)
 }
@@ -1007,17 +1018,13 @@ unsafe fn sidxn(vm: Vm, ip: Ip, args: Sidxn, sp: Sp) -> Control {
     let idx = vm.current_literals().int_unchecked(args.idx()) as usize;
     let src = *sp.at(args.src());
 
-    let Some(list) = list.into_object::<List>() else {
+    let ValueRaw::List(list_id) = list else {
         return not_a_list_error(ip, vm);
     };
 
-    // UNROOTED: reachable through the stack
-    let len = list.as_ref().len();
-    if idx >= len {
+    if (*vm.heap()).get_mut(list_id).set_raw(idx, src).is_err() {
         return index_out_of_bounds_error(ip, vm);
     }
-
-    list.as_mut().set_raw_unchecked(idx, src);
 
     dispatch_next(vm, ip, sp)
 }
@@ -1037,22 +1044,22 @@ unsafe fn lkey(vm: Vm, ip: Ip, args: Lkey, sp: Sp) -> Control {
     let dst = sp.at(args.dst());
     let target = *sp.at(args.target());
     let key = *sp.at(args.key());
+    let heap = &*vm.heap();
 
-    let Some(table) = target.into_object::<Table>() else {
+    let ValueRaw::Table(table_id) = target else {
         return not_a_table_error(ip, vm);
     };
 
-    let Some(key) = key.into_object::<Str>() else {
+    let ValueRaw::Str(key_id) = key else {
         return invalid_table_key_error(ip, vm);
     };
 
-    // UNROOTED: reachable through the stack
     // TODO: inline caching
-    let Some(value) = table.as_ref().get(key.as_ref()) else {
+    let Some(value) = heap.get(table_id).get_raw(heap, key_id) else {
         return missing_key_error(ip, vm);
     };
 
-    *dst = value.raw();
+    *dst = value;
 
     dispatch_next(vm, ip, sp)
 }
@@ -1061,15 +1068,15 @@ unsafe fn lkey(vm: Vm, ip: Ip, args: Lkey, sp: Sp) -> Control {
 unsafe fn lkeyc(vm: Vm, ip: Ip, args: Lkeyc, sp: Sp) -> Control {
     let dst = sp.at(args.dst());
     let target = *sp.at(args.target());
-    let key = vm.current_literals().str_unchecked(args.key());
+    let key_id = vm.current_literals().str_unchecked(args.key());
+    let heap = &*vm.heap();
 
-    let Some(table) = target.into_object::<Table>() else {
+    let ValueRaw::Table(table_id) = target else {
         return not_a_table_error(ip, vm);
     };
 
-    // UNROOTED: reachable through the stack
     // TODO: inline caching
-    let Some(value) = table.as_ref().get_raw(key) else {
+    let Some(value) = heap.get(table_id).get_raw(heap, key_id) else {
         return missing_key_error(ip, vm);
     };
 
@@ -1089,17 +1096,16 @@ unsafe fn skey(vm: Vm, ip: Ip, args: Skey, sp: Sp) -> Control {
     let key = *sp.at(args.key());
     let src = *sp.at(args.src());
 
-    let Some(table) = target.into_object::<Table>() else {
+    let ValueRaw::Table(table_id) = target else {
         return not_a_table_error(ip, vm);
     };
 
-    let Some(key) = key.into_object::<Str>() else {
+    let ValueRaw::Str(key_id) = key else {
         return invalid_table_key_error(ip, vm);
     };
 
-    // UNROOTED: reachable through the stack
     // TODO: inline caching
-    table.as_mut().insert_raw(key, src);
+    Table::insert_raw(&mut *vm.heap(), table_id, key_id, src);
 
     dispatch_next(vm, ip, sp)
 }
@@ -1117,16 +1123,15 @@ unsafe fn invalid_table_key_error(ip: Ip, vm: Vm) -> Control {
 #[inline(always)]
 unsafe fn skeyc(vm: Vm, ip: Ip, args: Skeyc, sp: Sp) -> Control {
     let target = *sp.at(args.target());
-    let key = vm.current_literals().str_unchecked(args.key());
+    let key_id = vm.current_literals().str_unchecked(args.key());
     let src = *sp.at(args.src());
 
-    let Some(table) = target.into_object::<Table>() else {
+    let ValueRaw::Table(table_id) = target else {
         return not_a_table_error(ip, vm);
     };
 
-    // UNROOTED: reachable through the stack
     // TODO: inline caching
-    table.as_mut().insert_raw(key, src);
+    Table::insert_raw(&mut *vm.heap(), table_id, key_id, src);
 
     dispatch_next(vm, ip, sp)
 }
@@ -1161,7 +1166,7 @@ unsafe fn lnum(vm: Vm, ip: Ip, args: Lnum, sp: Sp) -> Control {
 
 #[inline(always)]
 unsafe fn lstr(vm: Vm, ip: Ip, args: Lstr, sp: Sp) -> Control {
-    *sp.at(args.dst()) = ValueRaw::Object(vm.current_literals().str_unchecked(args.id()).as_any());
+    *sp.at(args.dst()) = ValueRaw::Str(vm.current_literals().str_unchecked(args.id()));
 
     dispatch_next(vm, ip, sp)
 }
@@ -1185,24 +1190,23 @@ unsafe fn lclosure(vm: Vm, ip: Ip, args: Lclosure, sp: Sp) -> Control {
     vm.maybe_gc();
 
     let dst = sp.at(args.dst());
-    let proto = vm.current_literals().closure_unchecked(args.id());
+    let proto_id = vm.current_literals().closure_unchecked(args.id());
 
-    let heap = vm.heap();
-    let closure = Closure::alloc(&*heap, proto);
+    let heap = &mut *vm.heap();
+    let closure_id = Closure::alloc(heap, proto_id);
 
-    {
-        let nuv = proto.as_ref().upvalues.len();
-        for i in 0..nuv {
-            let value = match *proto.as_ref().upvalues.get_unchecked(i) {
-                UpvalueDescriptor::Rec => ValueRaw::Object(closure.as_any()),
-                UpvalueDescriptor::Reg(reg) => *sp.at(reg),
-                UpvalueDescriptor::Uv(uv) => *vm.current_upvalues().at(uv),
-            };
-            *closure.as_mut().upvalues.get_unchecked_mut(i) = value;
-        }
+    let nuv = heap.get(proto_id).upvalues.len();
+    for index in 0..nuv {
+        let desc = heap.get(proto_id).upvalues[index];
+        let value = match desc {
+            UpvalueDescriptor::Rec => ValueRaw::Closure(closure_id),
+            UpvalueDescriptor::Reg(reg) => *sp.at(reg),
+            UpvalueDescriptor::Uv(uv) => *vm.current_upvalues().at(uv),
+        };
+        heap.get_mut(closure_id).upvalues[index] = value;
     }
 
-    *dst = ValueRaw::Object(closure.as_any());
+    *dst = ValueRaw::Closure(closure_id);
 
     dispatch_next(vm, ip, sp)
 }
@@ -1210,9 +1214,9 @@ unsafe fn lclosure(vm: Vm, ip: Ip, args: Lclosure, sp: Sp) -> Control {
 #[inline(always)]
 unsafe fn lfunc(vm: Vm, ip: Ip, args: Lfunc, sp: Sp) -> Control {
     let dst = sp.at(args.dst());
-    let func = vm.get_function_in_current_module(args.id());
+    let func_id = vm.get_function_in_current_module(args.id());
 
-    *dst = ValueRaw::Object(func.as_any());
+    *dst = ValueRaw::Function(func_id);
 
     dispatch_next(vm, ip, sp)
 }
@@ -1220,9 +1224,9 @@ unsafe fn lfunc(vm: Vm, ip: Ip, args: Lfunc, sp: Sp) -> Control {
 #[inline(always)]
 unsafe fn lhost(vm: Vm, ip: Ip, args: Lhost, sp: Sp) -> Control {
     let dst = sp.at(args.dst());
-    let func = vm.get_host_function(args.id());
+    let func_id = vm.get_host_function(args.id());
 
-    *dst = ValueRaw::Object(func.as_any());
+    *dst = ValueRaw::HostFunction(func_id);
 
     dispatch_next(vm, ip, sp)
 }
@@ -1234,11 +1238,9 @@ unsafe fn llist(vm: Vm, ip: Ip, args: Llist, sp: Sp) -> Control {
     let dst = sp.at(args.dst());
     let len = args.cap().zx();
 
-    // UNROOTED: immediately written to the stack
-    let heap = vm.heap();
-    let list = List::alloc_zeroed(&*heap, len);
+    let list_id = List::alloc_zeroed(&mut *vm.heap(), len);
 
-    *dst = ValueRaw::Object(list.as_any());
+    *dst = ValueRaw::List(list_id);
 
     dispatch_next(vm, ip, sp)
 }
@@ -1250,11 +1252,9 @@ unsafe fn ltable(vm: Vm, ip: Ip, args: Ltable, sp: Sp) -> Control {
     let dst = sp.at(args.dst());
     let len = args.cap().zx();
 
-    // UNROOTED: immediately written to the stack
-    let heap = vm.heap();
-    let table = Table::alloc(&*heap, len);
+    let table_id = Table::alloc(&mut *vm.heap(), len);
 
-    *dst = ValueRaw::Object(table.as_any());
+    *dst = ValueRaw::Table(table_id);
 
     dispatch_next(vm, ip, sp)
 }
@@ -1358,21 +1358,16 @@ unsafe fn iseqs(vm: Vm, ip: Ip, args: Iseqs, sp: Sp) -> Control {
 
     // TODO: string interning
     let lhs = *sp.at(args.lhs());
-    let rhs = vm.current_literals().str_unchecked(args.rhs());
+    let rhs_id = vm.current_literals().str_unchecked(args.rhs());
 
-    let Some(lhs) = lhs.into_object::<Str>() else {
+    let ValueRaw::Str(lhs_id) = lhs else {
         // execute `jmp`
         let ip = ip.offset(1);
         return dispatch_current(vm, ip, sp);
     };
 
-    let lhs = lhs.as_ref();
-    let lhs = lhs.as_str();
-
-    let rhs = rhs.as_ref();
-    let rhs = rhs.as_str();
-
-    if lhs == rhs {
+    let heap = &*vm.heap();
+    if heap.get(lhs_id).as_str() == heap.get(rhs_id).as_str() {
         // skip `jmp`
         let ip = ip.offset(2);
         dispatch_current(vm, ip, sp)
@@ -1390,21 +1385,16 @@ unsafe fn isnes(vm: Vm, ip: Ip, args: Isnes, sp: Sp) -> Control {
 
     // TODO: string interning
     let lhs = *sp.at(args.lhs());
-    let rhs = vm.current_literals().str_unchecked(args.rhs());
+    let rhs_id = vm.current_literals().str_unchecked(args.rhs());
 
-    let Some(lhs) = lhs.into_object::<Str>() else {
+    let ValueRaw::Str(lhs_id) = lhs else {
         // skip `jmp`
         let ip = ip.offset(2);
         return dispatch_current(vm, ip, sp);
     };
 
-    let lhs = lhs.as_ref();
-    let lhs = lhs.as_str();
-
-    let rhs = rhs.as_ref();
-    let rhs = rhs.as_str();
-
-    if lhs != rhs {
+    let heap = &*vm.heap();
+    if heap.get(lhs_id).as_str() != heap.get(rhs_id).as_str() {
         // skip `jmp`
         let ip = ip.offset(2);
         dispatch_current(vm, ip, sp)
@@ -1541,18 +1531,10 @@ macro_rules! try_compare {
             (Float(lhs), Float(rhs)) => lhs $op rhs,
             (Float(lhs), Int(rhs)) => lhs $op (rhs as f64),
             (Int(lhs), Float(rhs)) => (lhs as f64) $op rhs,
-            (Object(lhs), Object(rhs)) => {
+            (Str(lhs), Str(rhs)) => {
                 // TODO: string interning
-                if let Some(lhs) = lhs.cast::<Str>()
-                && let Some(rhs) = rhs.cast::<Str>() {
-                    lhs.as_ref().as_str() $op rhs.as_ref().as_str()
-                } else {
-                    if $fail {
-                        vm_exit!($vm, $ip, CmpTypeError)
-                    } else {
-                        false
-                    }
-                }
+                let heap = &*$vm.heap();
+                heap.get(lhs).as_str() $op heap.get(rhs).as_str()
             }
             _ => if $fail {
                 vm_exit!($vm, $ip, CmpTypeError)
@@ -2026,9 +2008,13 @@ unsafe fn fastcall(vm: Vm, ip: Ip, args: Fastcall, sp: Sp) -> Control {
 
     // SAFETY: We're in the middle of executing bytecode, so current call frame is guaranteed
     // to have a script callee.
-    let current_function = vm.current_frame().callee();
-    let current_function_start =
-        Function::code_raw(current_function.into_script().unwrap_unchecked());
+    let heap = &*vm.heap();
+    let current_function = vm
+        .current_frame()
+        .callee()
+        .into_script_func(heap)
+        .unwrap_unchecked();
+    let current_function_start = Function::code_raw(heap, current_function);
     // Return addr points to the next instruction after the call instruction.
     let return_addr = 1 + ip.offset_from_unsigned(current_function_start) as u32;
 
@@ -2042,13 +2028,17 @@ unsafe fn hostcall(vm: Vm, ip: Ip, args: Hostcall, sp: Sp) -> Control {
     let ret = args.dst();
     let callee = vm.get_host_function(args.id());
 
-    let nargs = callee.as_ref().arity;
+    let heap = &*vm.heap();
+    let nargs = heap.get(callee).arity;
 
     // SAFETY: We're in the middle of executing bytecode, so current call frame is guaranteed
     // to have a script callee.
-    let current_function = vm.current_frame().callee();
-    let current_function_start =
-        Function::code_raw(current_function.into_script().unwrap_unchecked());
+    let current_function = vm
+        .current_frame()
+        .callee()
+        .into_script_func(heap)
+        .unwrap_unchecked();
+    let current_function_start = Function::code_raw(heap, current_function);
     // Return addr points to the next instruction after the call instruction.
     let return_addr = 1 + ip.offset_from_unsigned(current_function_start) as u32;
 
@@ -2061,31 +2051,37 @@ unsafe fn hostcall(vm: Vm, ip: Ip, args: Hostcall, sp: Sp) -> Control {
 
 #[inline(always)]
 unsafe fn import(vm: Vm, ip: Ip, args: Import, sp: Sp) -> Control {
-    let info = vm.current_literals().import_proto_unchecked(args.id());
-
-    let spec = info.as_ref().spec();
-    let Some(module) = (*vm.0.as_ptr()).registry.get(spec.as_ptr()) else {
+    let info_id = vm.current_literals().import_proto_unchecked(args.id());
+    let heap = &*vm.heap();
+    let spec = heap.get(info_id).spec;
+    let Some(module_id) = (*vm.0.as_ptr()).registry.get(heap, spec) else {
         return module_not_found_error(ip, vm);
     };
 
-    match info.as_ref().bindings() {
+    match &heap.get(info_id).bindings {
         ImportBindings::Bare(ImportBinding::Reg(dst)) => {
             // load the whole module object
-            *sp.at(*dst) = ValueRaw::Object(module.as_any());
+            *sp.at(*dst) = ValueRaw::NativeModuleProto(module_id);
         }
         ImportBindings::Bare(ImportBinding::Mvar(dst)) => {
-            *vm.var_in_current_module(*dst) = ValueRaw::Object(module.as_any());
+            let dst = *dst;
+            *vm.var_in_current_module(dst) = ValueRaw::NativeModuleProto(module_id);
         }
         ImportBindings::Named(items) => {
             // load parts of the module
-            for (key, dst) in items {
-                let Some(item) = module.as_ref().get(*key) else {
+            let mut resolved = Vec::with_capacity(items.len());
+            let module = heap.get(module_id);
+            for &(key, dst) in items.iter() {
+                let Some(item_id) = module.get(heap, key) else {
                     return module_item_not_found_error(ip, vm);
                 };
+                resolved.push((item_id, dst));
+            }
+            for (item_id, dst) in resolved {
                 match dst {
-                    ImportBinding::Reg(dst) => *sp.at(*dst) = ValueRaw::Object(item),
+                    ImportBinding::Reg(dst) => *sp.at(dst) = ValueRaw::HostFunction(item_id),
                     ImportBinding::Mvar(dst) => {
-                        *vm.var_in_current_module(*dst) = ValueRaw::Object(item)
+                        *vm.var_in_current_module(dst) = ValueRaw::HostFunction(item_id);
                     }
                 }
             }
@@ -2110,30 +2106,32 @@ unsafe fn iter(vm: Vm, ip: Ip, args: Iter, sp: Sp) -> Control {
     let dst = sp.at(args.dst());
     let target = *sp.at(args.target());
 
-    if let Some(list) = target.into_object::<List>() {
-        let iterator = make_list_iter_raw(&*vm.heap(), list);
-
-        *dst = ValueRaw::Object(iterator.as_any());
-    } else if let Some(func) = target.into_object::<Function>() {
-        if func.as_ref().arity() != 0 {
-            return not_iterable_error(ip, vm);
+    match target {
+        ValueRaw::List(list_id) => {
+            let iterator = make_list_iter_raw(&mut *vm.heap(), list_id);
+            *dst = ValueRaw::HostFunction(iterator);
         }
-
-        *dst = ValueRaw::Object(func.as_any());
-    } else if let Some(closure) = target.into_object::<Closure>() {
-        if closure.as_ref().func.as_ref().arity() != 0 {
-            return not_iterable_error(ip, vm);
+        ValueRaw::Function(func_id) => {
+            if (*vm.heap()).get(func_id).arity() != 0 {
+                return not_iterable_error(ip, vm);
+            }
+            *dst = ValueRaw::Function(func_id);
         }
-
-        *dst = ValueRaw::Object(closure.as_any());
-    } else if let Some(func) = target.into_object::<HostFunction>() {
-        if func.as_ref().arity != 0 {
-            return not_iterable_error(ip, vm);
+        ValueRaw::Closure(closure_id) => {
+            let heap = &*vm.heap();
+            let func_id = heap.get(closure_id).func;
+            if heap.get(func_id).arity() != 0 {
+                return not_iterable_error(ip, vm);
+            }
+            *dst = ValueRaw::Closure(closure_id);
         }
-
-        *dst = ValueRaw::Object(func.as_any());
-    } else {
-        return not_iterable_error(ip, vm);
+        ValueRaw::HostFunction(host_id) => {
+            if (*vm.heap()).get(host_id).arity != 0 {
+                return not_iterable_error(ip, vm);
+            }
+            *dst = ValueRaw::HostFunction(host_id);
+        }
+        _ => return not_iterable_error(ip, vm),
     }
 
     dispatch_next(vm, ip, sp)
@@ -2182,41 +2180,46 @@ unsafe fn do_generic_call(
 ) -> Control {
     // SAFETY: We're in the middle of executing bytecode, so current call frame is guaranteed
     // to have a script callee.
-    let current_function_start =
-        Function::code_raw(vm.current_frame().callee().into_script().unwrap_unchecked());
+    let heap = &*vm.heap();
+    let current_function = vm
+        .current_frame()
+        .callee()
+        .into_script_func(heap)
+        .unwrap_unchecked();
+    let current_function_start = Function::code_raw(heap, current_function);
     // Return addr points to the next instruction after the call instruction.
     let return_addr = 1 + ip.offset_from_unsigned(current_function_start) as u32;
 
-    if let Some(callee) = callee.into_object::<Function>() {
-        if callee.as_ref().nparams != nargs {
-            return arity_mismatch_error(ip, vm);
+    match callee {
+        ValueRaw::Function(func_id) => {
+            if heap.get(func_id).nparams != nargs {
+                return arity_mismatch_error(ip, vm);
+            }
+
+            let (sp, ip) = prepare_call(func_id, ret, vm, return_addr);
+            dispatch_current(vm, ip, sp)
         }
+        ValueRaw::Closure(closure_id) => {
+            let func_id = heap.get(closure_id).func;
+            if heap.get(func_id).nparams != nargs {
+                return arity_mismatch_error(ip, vm);
+            }
 
-        let jt = JT.as_ptr();
-        let (sp, ip) = prepare_call(callee, ret, vm, return_addr);
-
-        dispatch_current(vm, ip, sp)
-    } else if let Some(callee) = callee.into_object::<Closure>() {
-        if callee.as_ref().func.as_ref().nparams != nargs {
-            return arity_mismatch_error(ip, vm);
+            let (sp, ip) = prepare_closure_call(closure_id, ret, vm, return_addr);
+            dispatch_current(vm, ip, sp)
         }
+        ValueRaw::HostFunction(host_id) => {
+            if heap.get(host_id).arity != nargs {
+                return arity_mismatch_error(ip, vm);
+            }
 
-        let jt = JT.as_ptr();
-        let (sp, ip) = prepare_closure_call(callee, ret, vm, return_addr);
+            let Ok((sp, ip)) = do_host_call(vm, host_id, ret, nargs, return_addr) else {
+                vm_exit!(vm, ip, Host);
+            };
 
-        dispatch_current(vm, ip, sp)
-    } else if let Some(callee) = callee.into_object::<HostFunction>() {
-        if callee.as_ref().arity != nargs {
-            return arity_mismatch_error(ip, vm);
+            dispatch_current(vm, ip, sp)
         }
-
-        let Ok((sp, ip)) = do_host_call(vm, callee, ret, nargs, return_addr) else {
-            vm_exit!(vm, ip, Host);
-        };
-
-        dispatch_current(vm, ip, sp)
-    } else {
-        not_callable_error(ip, vm)
+        _ => not_callable_error(ip, vm),
     }
 }
 
@@ -2238,13 +2241,14 @@ unsafe fn do_generic_call(
 ///
 /// Therefore `frame[N][6] == frame[N+1][0]`.
 #[inline(always)]
-unsafe fn prepare_call(callee: GcPtr<Function>, ret: Reg, vm: Vm, return_addr: u32) -> (Sp, Ip) {
+unsafe fn prepare_call(callee: Id<Function>, ret: Reg, vm: Vm, return_addr: u32) -> (Sp, Ip) {
     // See doc comment.
     let stack_base = vm.current_frame().stack_base() + (ret.get() as u32);
-    let frame_size = callee.as_ref().stack_size();
+    let heap = &*vm.heap();
+    let frame_size = heap.get(callee).stack_size();
 
     let sp: Sp = maybe_grow_stack(vm, stack_base as usize, frame_size);
-    let ip: Ip = Function::code_raw(callee);
+    let ip: Ip = Function::code_raw(heap, callee);
     vm.set_current_module_for(callee);
     vm.set_current_literals_for(callee);
     vm.push_frame(CallFrame::script(callee, stack_base, return_addr));
@@ -2252,17 +2256,26 @@ unsafe fn prepare_call(callee: GcPtr<Function>, ret: Reg, vm: Vm, return_addr: u
     (sp, ip)
 }
 
-/// Exactly like `do_call`, but also sets upvalue ptr.
+/// Exactly like `prepare_call`, but also sets upvalue ptr and pushes a closure frame.
 #[inline(always)]
 unsafe fn prepare_closure_call(
-    callee: GcPtr<Closure>,
+    callee: Id<Closure>,
     ret: Reg,
     vm: Vm,
     return_addr: u32,
 ) -> (Sp, Ip) {
-    vm.set_current_upvalues_for(callee);
+    let stack_base = vm.current_frame().stack_base() + (ret.get() as u32);
+    let func_id = (*vm.heap()).get(callee).func;
+    let frame_size = (*vm.heap()).get(func_id).stack_size();
 
-    prepare_call(callee.as_ref().func, ret, vm, return_addr)
+    let sp: Sp = maybe_grow_stack(vm, stack_base as usize, frame_size);
+    let ip: Ip = Function::code_raw(&*vm.heap(), func_id);
+    vm.set_current_upvalues_for(callee);
+    vm.set_current_module_for(func_id);
+    vm.set_current_literals_for(func_id);
+    vm.push_frame(CallFrame::closure(callee, stack_base, return_addr));
+
+    (sp, ip)
 }
 
 /// Call a host function.
@@ -2272,36 +2285,36 @@ unsafe fn prepare_closure_call(
 #[inline(never)]
 unsafe fn do_host_call(
     vm: Vm,
-    callee: GcPtr<HostFunction>,
+    callee: Id<HostFunction>,
     ret: Reg,
     nargs: u8,
     return_addr: u32,
 ) -> Result<(Sp, Ip), ()> {
     let stack_base = vm.current_frame().stack_base() + (ret.get() as u32);
     // NOTE: we don't need extra stack space for this call
-    debug_assert!(
-        vm.has_enough_stack_space(stack_base as usize, 1 + callee.as_ref().arity as usize)
-    );
+    debug_assert!(vm.has_enough_stack_space(
+        stack_base as usize,
+        1 + (*vm.heap()).get(callee).arity as usize
+    ));
     vm.push_frame(CallFrame::host(callee, stack_base, return_addr));
-    let context = Context::new(vm, stack_base as usize, nargs);
 
-    let callback = &callee.as_ref().f;
+    let result = {
+        let _guard = HandleScopeGuard::enter(vm);
+        let mut context = Context::new(vm, stack_base as usize, nargs);
+        let callback = Rc::clone(&(*vm.heap()).get(callee).f);
+        callback(&mut context)
+    };
 
-    let result = callback(context);
     match result {
         Ok(value) => {
             debug_assert!(
                 vm.current_frame()
                     .callee()
                     .into_host()
-                    .is_some_and(|c| { c.into_raw() == callee.into_raw() }),
-                "expected frame {} but got {}",
-                callee.as_ref().name.as_ref().as_str(),
-                vm.current_frame().name().as_ref().as_str(),
+                    .is_some_and(|id| id == callee)
             );
 
             let (sp, ip) = return_from_call(vm).unwrap_unchecked();
-
             *sp.at(ret) = value;
 
             // we should be returning to _something_:
@@ -2311,15 +2324,12 @@ unsafe fn do_host_call(
 
             Ok((sp, ip))
         }
-        Err(_) => {
+        Err(()) => {
             debug_assert!(
                 vm.current_frame()
                     .callee()
                     .into_host()
-                    .is_some_and(|c| { c.into_raw() == callee.into_raw() }),
-                "expected frame {} but got {}",
-                callee.as_ref().name.as_ref().as_str(),
-                vm.current_frame().name().as_ref().as_str(),
+                    .is_some_and(|id| id == callee)
             );
 
             vm.pop_frame_unchecked();
@@ -2358,19 +2368,22 @@ unsafe fn return_from_call(vm: Vm) -> Option<(Sp, Ip)> {
     let returning_from = vm.pop_frame_unchecked();
     let returning_to = vm.current_frame();
 
-    let Some(callee) = returning_to.callee().into_script() else {
+    let callee = returning_to.callee();
+    let Some(func_id) = callee.into_script_func(&*vm.heap()) else {
         // Yield to host
         return None;
     };
-    debug_assert!(callee.as_any().is::<Function>());
 
     let stack_base = returning_to.stack_base() as usize;
     let return_addr = returning_from.return_addr as usize;
 
     let sp: Sp = vm.stack_at(stack_base);
-    let ip: Ip = Function::code_raw(callee).offset(return_addr as isize);
-    vm.set_current_module_for(callee);
-    vm.set_current_literals_for(callee);
+    let ip: Ip = Function::code_raw(&*vm.heap(), func_id).offset(return_addr as isize);
+    vm.set_current_module_for(func_id);
+    vm.set_current_literals_for(func_id);
+    if let Some(closure_id) = callee.into_closure() {
+        vm.set_current_upvalues_for(closure_id);
+    }
 
     Some((sp, ip))
 }
@@ -2432,12 +2445,12 @@ pub(crate) struct VmState {
     /// so that we can `fastcall` other functions from the same module.
     ///
     /// NOTE: This is always `Some` while the VM is executing
-    current_module: Option<GcPtr<ModuleProto>>,
+    current_module: Option<Id<ModuleProto>>,
 
     current_upvalues: Option<Upvalues>,
     current_literals: Option<Lp>,
 
-    entrypoint: GcPtr<HostFunction>,
+    entrypoint: Id<HostFunction>,
 
     /// Saved error.
     ///
@@ -2466,17 +2479,18 @@ impl Hebi {
             INITIAL_STACK_SIZE / 16
         };
 
-        let heap = gc::Heap::new();
+        let mut heap = gc::Heap::new();
 
         let entrypoint = {
-            let name = Str::alloc(&heap, "@start");
-            HostFunction::alloc(&heap, name, 0, std::rc::Rc::new(|_| unreachable!()))
+            let name = Str::alloc(&mut heap, "@start");
+            HostFunction::alloc(&mut heap, name, 0, Rc::new(|_| unreachable!()))
         };
+        let core = RuntimeCoreLib::init(&mut heap);
 
         Hebi {
             inner: Box::new(VmState {
                 registry: ModuleRegistry::new(),
-                core: RuntimeCoreLib::init(&heap),
+                core,
                 stdio: Stdio::default(),
                 stack: DynArray::new(INITIAL_STACK_SIZE),
                 frames: DynStack::new(STACK_DEPTH),
@@ -2498,6 +2512,15 @@ impl Hebi {
     pub fn with_stdio(mut self, stdio: Stdio) -> Self {
         self.inner.stdio = stdio;
         self
+    }
+
+    pub fn heap(&self) -> &Heap {
+        &self.inner.heap
+    }
+
+    pub fn gc(&mut self) {
+        let vm = Vm(NonNull::from_mut(&mut self.inner));
+        unsafe { vm.full_gc() };
     }
 }
 
@@ -2523,176 +2546,58 @@ mod vm_guard {
     }
 }
 
-struct VmRoots {
-    state: NonNull<VmState>,
-}
-
-impl gc::ExternalRoots for VmRoots {
-    unsafe fn trace(&self, tracer: &gc::Tracer) {
-        // NOTE: When adding new state, make sure to trace it as external roots!
-        fn _reminder(v: &VmState) {
-            let VmState {
-                heap,
-                registry,
-                core,
-                stdio,
-                stack,
-                frames,
-                current_module,
-                current_upvalues,
-                current_literals,
-                entrypoint,
-                error,
-                saved_ip,
-            } = todo!();
-        }
-
-        macro_rules! this {
-            () => {
-                *self.state.as_ptr()
-            };
-        }
-
-        debug_print!(
-            GC,
-            "trace vm roots (nframes={}, nstack={})",
-            this!().frames.len(),
-            this!()
-                .frames
-                .top()
-                .map(|f| 1
-                    + ((*f).stack_base as usize)
-                    + (*f)
-                        .callee
-                        .into_script()
-                        .map(|v| v.as_ref().stack_size())
-                        .unwrap_or_default())
-                .unwrap_or_default()
-        );
-
-        // call stack (holds functions)
-        for frame in this!().frames.iter() {
-            if let Some(callee) = frame.callee.into_host() {
-                tracer.visit(callee);
-            } else if let Some(callee) = frame.callee.into_script() {
-                tracer.visit(callee);
-            } else {
-                unreachable!();
-            }
-        }
-
-        // value stack (registers)
-        let frames = &mut this!().frames;
-        let sp = this!().stack.offset(0);
-        if let Some(frame) = frames.top() {
-            if let Some(callee) = (*frame).callee.into_script() {
-                let base = (*frame).stack_base as usize;
-                let nstack = callee.as_ref().stack_size();
-                let stack_len = base + nstack;
-
-                debug_print!(GC, "frame {}", callee.as_ref().name.as_ref().as_str());
-                debug_print!(GC, "base={base} nstack={nstack} len={stack_len}");
-                for i in 0..stack_len {
-                    debug_print!(GC, "stack[{i}]");
-                    tracer.visit_value(sp.add(i).read());
-                }
-                debug_print!(GC, "stack end");
-            }
-        }
-
-        tracer.visit(this!().entrypoint);
-
-        // modules
-        this!().registry.trace(tracer);
-        if let Some(m) = this!().current_module {
-            tracer.visit(m);
-        }
-
-        // core lib
-        this!().core.trace(tracer);
-    }
-
-    unsafe fn clear_dead_roots(&mut self) {
-        macro_rules! this {
-            () => {
-                *self.state.as_ptr()
-            };
-        }
-
-        let frames = &mut this!().frames;
-        let sp = this!().stack.offset(0);
-        if let Some(frame) = frames.top() {
-            if let Some(callee) = (*frame).callee.into_script() {
-                let base = (*frame).stack_base as usize;
-                let nstack = callee.as_ref().stack_size();
-                let stack_len = base + nstack;
-
-                this!().stack.drain_to_end(stack_len);
-            }
-        }
-    }
-}
-
-// TODO: none of the public APIs should return raw pointers.
-// Currently they are kept alive by the fact that we only
-// run gc during allocating instructions (`larr` and friends).
 impl Hebi {
     pub fn stdio(&mut self) -> &mut Stdio {
         &mut self.inner.stdio
     }
 
-    /// Load a module into the VM's module registry.
+    /// Loads a module into the VM's module registry and returns a persistent root to it.
     ///
     /// If you want to load a _native_ module, use [`Self::register`] instead.
     ///
     /// NOTE: Currently, only native modules may be imported by scripts.
-    pub fn load(&mut self, m: &module::Module) -> GcPtr<ModuleProto> {
+    pub fn load(&mut self, module: &module::Module) -> Root<ModuleProto> {
         let _guard = VmGuard::new();
 
         let vm = &mut self.inner;
-        let heap = &mut vm.heap;
-        let registry = &mut vm.registry;
-        registry.add(heap, m)
+        let id = vm.registry.add(&mut vm.heap, module);
+        vm.heap.root_id(id)
     }
 
-    /// Register a native module in the VM's module registry,
+    /// Registers a native module in the VM's module registry,
     /// allowing it to be imported by scripts.
-    pub fn register(&mut self, m: &module::NativeModule) {
+    pub fn register(&mut self, module: &module::NativeModule) {
         let _guard = VmGuard::new();
 
         let vm = &mut self.inner;
-        let heap = &mut vm.heap;
-        let registry = &mut vm.registry;
-        registry.add_native(heap, m);
+        vm.registry.add_native(&mut vm.heap, module);
     }
 
-    /// Execute the main entrypoint of the module to completion.
+    /// Executes the main entrypoint of `module` to completion and returns its rooted result.
     ///
-    /// Note that modules must go through [`Runtime::load`] first.
-    pub fn run(&mut self, m: GcPtr<ModuleProto>) -> Result<ValueRaw> {
+    /// Note that modules must go through [`Self::load`] first.
+    pub fn run(&mut self, module: &Root<ModuleProto>) -> Result<ValueRoot> {
         let _guard = VmGuard::new();
+        assert_eq!(
+            module.heap_id(),
+            self.inner.heap.id(),
+            "ModuleProto root belongs to a different Hebi VM"
+        );
 
         let vm = Vm(NonNull::from_mut(&mut self.inner));
-        let jt = JT.as_ptr();
 
         unsafe {
             vm.push_frame(CallFrame::host(vm.entrypoint(), 0, 0));
         }
 
-        let main = unsafe { m.as_ref().main().as_ptr() };
+        let main = self.inner.heap.get(module.id()).main();
         let value = unsafe {
-            let (sp, ip) = prepare_call(
-                main,
-                Reg::new_unchecked(0),
-                vm,
-                0, // return to host
-            );
-
+            let (sp, ip) = prepare_call(main, Reg::new_unchecked(0), vm, 0);
             dispatch_loop(vm, ip, 0)
         };
 
         let result = match value {
-            Ok(value) => Ok(value),
+            Ok(raw) => Ok(self.inner.heap.root_value(raw)),
             Err(err) => unsafe {
                 let err = vm.take_error(err);
                 vm.unwind();
@@ -2706,14 +2611,9 @@ impl Hebi {
                 "len: {}",
                 (*vm.0.as_ptr()).frames.len(),
             );
-            debug_assert!(
-                (*vm.0.as_ptr()).frames.top().is_some_and(|frame| (*frame)
-                    .callee
-                    .into_host()
-                    .unwrap()
-                    .into_raw()
-                    == (*vm.0.as_ptr()).entrypoint.into_raw())
-            );
+            debug_assert!((*vm.0.as_ptr()).frames.top().is_some_and(|frame| {
+                (*frame).callee.into_host() == Some((*vm.0.as_ptr()).entrypoint)
+            }));
 
             vm.pop_frame_unchecked();
         }
@@ -2722,8 +2622,8 @@ impl Hebi {
     }
 
     #[cfg(feature = "async")]
-    pub async fn run_async(&mut self, m: GcPtr<ModuleProto>) -> Result<ValueRaw> {
-        stackful::stackful(|| self.run(m)).await
+    pub async fn run_async(&mut self, module: &Root<ModuleProto>) -> Result<ValueRoot> {
+        stackful::stackful(|| self.run(module)).await
     }
 }
 
@@ -2742,11 +2642,14 @@ unsafe fn dispatch_loop(vm: Vm, ip: Ip, stack_base: usize) -> Result<ValueRaw, V
         loop {
             let insn = ip.get();
             let op = JT.as_ptr().at(insn);
-            debug_print!(
-                "{} ; {}",
-                ip.offset_from_unsigned(start_ip),
-                insn.into_enum()
-            );
+            #[cfg(debug_assertions)]
+            if option_env!("DEBUG_PRINT").is_some() {
+                eprintln!(
+                    "{} ; {}",
+                    ip.offset_from_unsigned(start_ip),
+                    insn.into_enum()
+                );
+            }
             match op(vm, ip, insn, sp) {
                 Control::Stop => return Ok(*sp.ret()),
                 Control::Error(err) => return Err(err),

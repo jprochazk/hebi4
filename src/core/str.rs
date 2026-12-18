@@ -19,63 +19,59 @@ fn normalize_index(index: i64, len: usize, allow_end: bool) -> HebiResult<usize>
     Ok(normalized as usize)
 }
 
-pub fn starts_with<'a>(cx: Context<'a>, str: Param<'a, Str>, with: Param<'a, Str>) -> bool {
-    str.as_ref(&cx)
+pub fn starts_with(cx: &mut Context, text: Local<Str>, with: Local<Str>) -> bool {
+    text.as_ref(cx)
         .as_str()
-        .starts_with(with.as_ref(&cx).as_str())
+        .starts_with(with.as_ref(cx).as_str())
 }
 
 pub fn strip_prefix<'a>(
-    cx: Context<'a>,
-    str: Param<'a, Str>,
-    with: Param<'a, Str>,
-) -> HebiResult<Ret<'a>> {
-    match str.as_ref(&cx).as_str().find(with.as_ref(&cx).as_str()) {
+    cx: &mut Context<'a>,
+    text: Local<'a, Str>,
+    with: Local<'a, Str>,
+) -> Local<'a, Str> {
+    let suffix = match text.as_ref(cx).as_str().find(with.as_ref(cx).as_str()) {
         Some(prefix_start) => {
-            let prefix_len = with.as_ref(&cx).len();
-
-            let_root!(in &cx; out);
-            let out = Str::new(
-                &cx,
-                out,
-                &str.as_ref(&cx).as_str()[prefix_start + prefix_len..],
-            );
-            cx.ret(out)
+            let prefix_len = with.as_ref(cx).len();
+            text.as_ref(cx).as_str()[prefix_start + prefix_len..].to_owned()
         }
-        None => cx.ret(str),
-    }
+        None => return text,
+    };
+
+    cx.new_str(&suffix)
 }
 
-pub fn split_at<'a>(mut cx: Context<'a>, str: Param<'a, Str>, at: i64) -> HebiResult<Ret<'a>> {
-    let str = str.as_ref(&cx);
-    let at = normalize_index(at, str.len(), true)?;
+pub fn split_at<'a>(
+    cx: &mut Context<'a>,
+    text: Local<'a, Str>,
+    at: i64,
+) -> HebiResult<Local<'a, List>> {
+    let str_ref = text.as_ref(cx);
+    let at = normalize_index(at, str_ref.len(), true)?;
 
-    let (first, last) = match str.as_str().split_at_checked(at) {
-        Some(v) => v,
+    let (first, last) = match str_ref.as_str().split_at_checked(at) {
+        Some((head, tail)) => (head.to_owned(), tail.to_owned()),
         None => return Err(error("index out of bounds")),
     };
 
-    let_root!(in &cx; root);
-    let first = Str::new(&cx, root, first);
+    let first = cx.new_str(&first);
+    let last = cx.new_str(&last);
+    let out = cx.new_list_zeroed(2);
+    out.set(cx, 0, first.into())
+        .expect("index 0 is within bounds");
+    out.set(cx, 1, last.into())
+        .expect("index 1 is within bounds");
 
-    let_root!(in &cx; root);
-    let last = Str::new(&cx, root, last);
-
-    let_root!(in &cx; out);
-    let out = List::new_zeroed(&cx, out, 2);
-
-    unsafe {
-        out.as_mut(&mut cx)
-            .set_raw_unchecked(0, ValueRaw::Object(first.as_any().as_ptr()));
-        out.as_mut(&mut cx)
-            .set_raw_unchecked(1, ValueRaw::Object(last.as_any().as_ptr()));
-    }
-
-    cx.ret(out)
+    Ok(out)
 }
 
-pub fn substr<'a>(cx: Context<'a>, str: Param<'a, Str>, at: i64, len: i64) -> HebiResult<Ret<'a>> {
-    let str_ref = str.as_ref(&cx);
+pub fn substr<'a>(
+    cx: &mut Context<'a>,
+    text: Local<'a, Str>,
+    at: i64,
+    len: i64,
+) -> HebiResult<Local<'a, Str>> {
+    let str_ref = text.as_ref(cx);
 
     if len < 0 {
         return Err(error("length cannot be negative"));
@@ -83,116 +79,94 @@ pub fn substr<'a>(cx: Context<'a>, str: Param<'a, Str>, at: i64, len: i64) -> He
 
     let start = normalize_index(at, str_ref.len(), true)?;
     let end = (start + len as usize).min(str_ref.len());
+    let substring = str_ref.as_str()[start..end].to_owned();
 
-    let substring = &str_ref.as_str()[start..end];
-
-    let_root!(in &cx; out);
-    let out = Str::new(&cx, out, substring);
-    cx.ret(out)
+    Ok(cx.new_str(&substring))
 }
 
 pub fn split<'a>(
-    mut cx: Context<'a>,
-    str: Param<'a, Str>,
-    by: Param<'a, Str>,
-) -> HebiResult<Ret<'a>> {
-    let_root!(in &cx; out);
-    let out = List::new(&cx, out, 0);
+    cx: &mut Context<'a>,
+    text: Local<'a, Str>,
+    by: Local<'a, Str>,
+) -> Local<'a, List> {
+    let out = cx.new_list(0);
 
-    let len = str.as_ref(&cx).len();
-    let by_len = by.as_ref(&cx).len();
+    let len = text.as_ref(cx).len();
+    let by_len = by.as_ref(cx).len();
 
     if by_len == 0 {
-        unsafe {
-            out.as_mut(&mut cx)
-                .push_raw(ValueRaw::Object(str.as_ptr().as_any()));
-        }
-        return cx.ret(out);
+        out.push(cx, text.into());
+        return out;
     }
 
+    let mut seg_slot = cx.new_slot::<Str>();
     let mut start = 0;
-    let mut i = 0;
+    let mut index = 0;
 
-    while i < len {
-        let mut matches = true;
-        if i + by_len > len {
-            matches = false;
-        } else {
-            for j in 0..by_len {
-                if str.as_ref(&cx).as_str().as_bytes()[i + j]
-                    != by.as_ref(&cx).as_str().as_bytes()[j]
-                {
-                    matches = false;
-                    break;
-                }
-            }
-        }
+    while index < len {
+        let matches = {
+            let text_bytes = text.as_ref(cx).as_str().as_bytes();
+            let by_bytes = by.as_ref(cx).as_str().as_bytes();
+            index + by_len <= len && &text_bytes[index..index + by_len] == by_bytes
+        };
 
         if matches {
-            let segment = str.as_ref(&cx);
-            let segment = &segment.as_str()[start..i];
-            let_root!(in &cx; seg);
-            let seg = Str::new(&cx, seg, segment);
-            out.as_mut(&mut cx).push(ValueRoot::Object(seg.as_any()));
+            let segment = text.as_ref(cx).as_str()[start..index].to_owned();
+            let seg = seg_slot.write_str(cx, &segment);
+            out.push(cx, seg.into());
 
-            start = i + by_len;
-            i = start;
+            start = index + by_len;
+            index = start;
         } else {
-            i += 1;
+            index += 1;
         }
     }
 
-    let segment = str.as_ref(&cx);
-    let segment = &segment.as_str()[start..len];
-    let_root!(in &cx; seg);
-    let seg = Str::new(&cx, seg, segment);
-    out.as_mut(&mut cx).push(ValueRoot::Object(seg.as_any()));
+    let segment = text.as_ref(cx).as_str()[start..len].to_owned();
+    let seg = seg_slot.write_str(cx, &segment);
+    out.push(cx, seg.into());
 
-    cx.ret(out)
+    out
 }
 
-pub fn lines<'a>(mut cx: Context<'a>, str: Param<'a, Str>) -> HebiResult<Ret<'a>> {
-    let_root!(in &cx; out);
-    let out = List::new(&cx, out, 0);
+pub fn lines<'a>(cx: &mut Context<'a>, text: Local<'a, Str>) -> Local<'a, List> {
+    let out = cx.new_list(0);
+    let mut line_slot = cx.new_slot::<Str>();
 
     let mut start = 0;
-    let mut i = 0;
-    let len = str.as_ref(&cx).len();
+    let mut index = 0;
+    let len = text.as_ref(cx).len();
 
     macro_rules! push_segment {
         () => {{
-            let segment = str.as_ref(&cx);
-            let segment = &segment.as_str()[start..i];
-            let remainder = (len as isize) - (i as isize);
+            let segment = text.as_ref(cx).as_str()[start..index].to_owned();
+            let remainder = (len as isize) - (index as isize);
             if segment.is_empty() && remainder <= 0 {
                 // don't output final segment
                 false
             } else {
-                let_root!(in &cx; line);
-                let line = Str::new(&cx, line, segment);
-
-                out.as_mut(&mut cx).push(ValueRoot::Object(line.as_any()));
-
-                start = i + 1;
-                i += 1;
-
+                let line = line_slot.write_str(cx, &segment);
+                out.push(cx, line.into());
+                start = index + 1;
+                index += 1;
                 true
             }
         }};
     }
 
-    while i < len {
-        match str.as_ref(&cx).as_str().as_bytes()[i] {
+    while index < len {
+        let byte = text.as_ref(cx).as_str().as_bytes()[index];
+        let next = text.as_ref(cx).as_str().as_bytes().get(index + 1).copied();
+        match byte {
             // `\r\n`
-            b'\r' if str.as_ref(&cx).as_str().as_bytes().get(i + 1) == Some(&b'\n') => {
+            b'\r' if next == Some(b'\n') => {
                 // this only skips the `\r`:
                 if !push_segment!() {
                     break;
                 }
-
                 // also skip the `\n`
                 start += 1;
-                i += 1;
+                index += 1;
             }
 
             // `\n`
@@ -204,47 +178,40 @@ pub fn lines<'a>(mut cx: Context<'a>, str: Param<'a, Str>) -> HebiResult<Ret<'a>
 
             // other
             _ => {
-                i += 1;
+                index += 1;
             }
         }
     }
 
     push_segment!();
+    let _ = (start, index);
 
-    let _ = (start, i);
-
-    cx.ret(out)
+    out
 }
 
-pub fn str_len(cx: Context, str: Param<Str>) -> i64 {
-    str.as_ref(&cx).len() as i64
+pub fn str_len(cx: &mut Context, text: Local<Str>) -> i64 {
+    text.as_ref(cx).len() as i64
 }
 
-pub fn trim<'a>(cx: Context<'a>, str: Param<'a, Str>) -> HebiResult<Ret<'a>> {
-    let_root!(in &cx; out);
-    let out = Str::new(&cx, out, str.as_ref(&cx).trim());
-    cx.ret(out)
+pub fn trim<'a>(cx: &mut Context<'a>, text: Local<'a, Str>) -> Local<'a, Str> {
+    let trimmed = text.as_ref(cx).trim().to_owned();
+    cx.new_str(&trimmed)
 }
 
-pub fn byte_at(cx: Context, str: Param<Str>, at: i64) -> HebiResult<i64> {
-    let str_ref = str.as_ref(&cx);
+pub fn byte_at(cx: &mut Context, text: Local<Str>, at: i64) -> HebiResult<i64> {
+    let str_ref = text.as_ref(cx);
     let index = normalize_index(at, str_ref.len(), false)?;
-    let byte = str_ref.as_str().as_bytes()[index];
-    Ok(byte as i64)
+    Ok(str_ref.as_str().as_bytes()[index] as i64)
 }
 
-pub fn bytes<'a>(mut cx: Context<'a>, str: Param<'a, Str>) -> HebiResult<Ret<'a>> {
-    let len = str.as_ref(&cx).len();
+pub fn bytes<'a>(cx: &mut Context<'a>, text: Local<'a, Str>) -> Local<'a, List> {
+    let len = text.as_ref(cx).len();
+    let out = cx.new_list(len);
 
-    let_root!(in &cx; out);
-    let out = List::new(&cx, out, 0);
-
-    for i in 0..len {
-        let byte = str.as_ref(&cx).as_str().as_bytes()[i];
-        unsafe {
-            out.as_mut(&mut cx).push_raw(ValueRaw::Int(byte as i64));
-        }
+    for index in 0..len {
+        let byte = text.as_ref(cx).as_str().as_bytes()[index];
+        out.as_mut(cx).push_raw(ValueRaw::Int(byte as i64));
     }
 
-    cx.ret(out)
+    out
 }

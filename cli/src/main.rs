@@ -135,9 +135,9 @@ fn eval_string(code: &str, opts: EmitOptions) {
     let mut vm = Hebi::new();
 
     let loaded_module = vm.load(&module);
-    match vm.run(loaded_module) {
-        Ok(v) => BufferedStdout::with(|o| {
-            writeln!(o, "{:?}", unsafe { v.as_ref() }).unwrap();
+    match vm.run(&loaded_module) {
+        Ok(value) => BufferedStdout::with(|out| {
+            writeln!(out, "{:?}", value.debug(vm.heap())).unwrap();
         }),
         Err(err) => {
             bail!("{}", err.render(&code).to_string());

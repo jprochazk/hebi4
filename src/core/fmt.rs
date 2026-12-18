@@ -1,88 +1,79 @@
-use super::convert::stringify_into;
+use super::convert::stringify_into_string;
 use crate::prelude::*;
 
-pub fn print(mut cx: Context, v: Value) -> HebiResult<()> {
-    let v = match v.as_ref(cx.heap()) {
-        ValueRef::Nil => format!("nil"),
-        ValueRef::Bool(v) => format!("{v}"),
-        ValueRef::Int(v) => format!("{v}"),
-        ValueRef::Float(v) => format!("{v:?}"),
-        ValueRef::Object(v) => {
-            if let Some(v) = v.cast::<Str>() {
-                format!("{v}")
+pub fn print(cx: &mut Context, val: Value) -> HebiResult<()> {
+    let text = match val.as_ref(cx) {
+        ValueRef::Nil => "nil".to_owned(),
+        ValueRef::Bool(val) => format!("{val}"),
+        ValueRef::Int(val) => format!("{val}"),
+        ValueRef::Float(val) => format!("{val:?}"),
+        ValueRef::Object(obj) => {
+            if let Some(str_val) = obj.cast::<Str>() {
+                str_val.as_str().to_owned()
             } else {
-                format!("{v:?}")
+                format!("{obj:?}")
             }
         }
     };
 
-    let o = &mut cx.stdio().stdout;
-    writeln!(o, "{v}").map_err(|err| error(err.to_string()))
+    let stdout = &mut cx.stdio().stdout;
+    writeln!(stdout, "{text}").map_err(|err| error(err.to_string()))
 }
 
-pub fn printf(mut cx: Context, template: Param<Str>, args: Param<Table>) -> HebiResult<()> {
-    let out = format_into_string(template.as_ref(cx.heap()), args.as_ref(cx.heap()))?;
+pub fn printf(cx: &mut Context, template: Local<Str>, args: Local<Table>) -> HebiResult<()> {
+    let out = format_into_string(cx, template.as_ref(cx), args.as_ref(cx))?;
 
     writeln!(&mut cx.stdio().stdout, "{out}").map_err(|err| error(err.to_string()))
 }
 
-fn is_identifier_char(b: u8) -> bool {
-    matches!(b, b'a'..=b'z' | b'A'..=b'Z' | b'_')
+fn is_identifier_char(byte: u8) -> bool {
+    matches!(byte, b'a'..=b'z' | b'A'..=b'Z' | b'_')
 }
 
-pub fn format(cx: Context, template: Param<Str>, args: Param<Table>) -> HebiResult<String> {
-    format_into_string(template.as_ref(cx.heap()), args.as_ref(cx.heap()))
+pub fn format(cx: &mut Context, template: Local<Str>, args: Local<Table>) -> HebiResult<String> {
+    format_into_string(cx, template.as_ref(cx), args.as_ref(cx))
 }
 
-pub(crate) fn format_into_string(template: GcRef<Str>, args: GcRef<Table>) -> HebiResult<String> {
-    let mut out = Vec::new();
-    format_into(template, args, &mut out)?;
-    // SAFETY: The original `template` is guaranteed valid `utf-8`,
-    // and `format_into` only produces valid `utf-8` as well.
-    let out = unsafe { String::from_utf8_unchecked(out) };
-    Ok(out)
-}
+pub(crate) fn format_into_string(heap: &Heap, template: &Str, args: &Table) -> HebiResult<String> {
+    let text = template.as_str();
+    let bytes = text.as_bytes();
+    let mut out = String::with_capacity(text.len());
 
-pub(crate) fn format_into(
-    template: GcRef<Str>,
-    args: GcRef<Table>,
-    out: &mut impl std::io::Write,
-) -> HebiResult<()> {
-    let str = template.as_str();
-    let bytes = str.as_bytes();
-
-    let mut i = 0;
-    while i < bytes.len() {
-        let c = bytes[i];
-        if c == b'{' {
-            i += 1;
-            let start = i;
+    let mut pos = 0;
+    while pos < bytes.len() {
+        if bytes[pos] == b'{' {
+            pos += 1;
+            let start = pos;
             loop {
-                if i >= bytes.len() {
+                if pos >= bytes.len() {
                     return Err(error("unclosed argument name"));
-                } else if bytes[i] == b'}' {
+                } else if bytes[pos] == b'}' {
                     break;
-                } else if !is_identifier_char(bytes[i]) {
+                } else if !is_identifier_char(bytes[pos]) {
                     // TODO: better error?
                     return Err(error("argument names must be valid identifier"));
                 } else {
-                    i += 1;
+                    pos += 1;
                 }
             }
-            let name = &str[start..i];
-            i += 1; // skip the `}`
+            let name = &text[start..pos];
+            pos += 1; // skip the `}`
 
-            let Some(value) = args.get(name) else {
+            let Some(value) = args.get(heap, name) else {
                 // TODO: better error?
                 return Err(error(format!("missing argument {name}")));
             };
 
-            stringify_into(value, out)?;
+            stringify_into_string(value, &mut out);
         } else {
-            i += 1;
-            out.write(&[c]).map_err(|err| error(err.to_string()))?;
+            let chunk_start = pos;
+            pos += 1;
+            while pos < bytes.len() && bytes[pos] != b'{' {
+                pos += 1;
+            }
+            out.push_str(&text[chunk_start..pos]);
         }
     }
 
-    Ok(())
+    Ok(out)
 }

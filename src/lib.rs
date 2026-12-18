@@ -14,9 +14,6 @@ mod intern;
 
 pub mod module;
 
-mod tag;
-mod thin;
-
 #[macro_use]
 pub mod token;
 
@@ -39,14 +36,14 @@ pub mod prelude {
         codegen::EmitOptions,
         error::{Result as HebiResult, error},
         module::{
-            Extern, Module, NativeFunction, NativeModule, Param, Ret, TryFromHebiValueRaw,
-            TryIntoHebiValueRaw, Value, f,
+            Extern, Module, NativeFunction, NativeModule, TryFromHebiValue, TryIntoHebiValue,
+            Value, f,
         },
         vm::{
             Hebi, Stdio, StdioWrite,
             gc::{
-                self, GcAnyRef, GcAnyRoot, GcRef, GcRoot, GcUninitRoot, Heap, ValueRef, ValueRoot,
-                let_root, let_root_unchecked, reroot,
+                self, AnyLocal, AnyRef, AnyRoot, DebugValue, Escaper, Heap, Local, LocalSlot,
+                Managed, Root, ValueRef, ValueRoot, ValueSlot,
             },
             value::{self, ExternAny, List, Str, Table, extern_data, host_function::Context},
         },

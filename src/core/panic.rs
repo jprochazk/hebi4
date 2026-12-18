@@ -4,49 +4,49 @@ pub fn panic() -> HebiResult<()> {
     Err(error("explicit panic"))
 }
 
-pub fn assert(v: bool) -> HebiResult<()> {
-    if v {
+pub fn assert(cond: bool) -> HebiResult<()> {
+    if cond {
         Ok(())
     } else {
         Err(error("assertion failed"))
     }
 }
 
-pub fn assert_eq(cx: Context, a: Value, b: Value) -> HebiResult<()> {
+pub fn assert_eq(cx: &mut Context, lhs: Value, rhs: Value) -> HebiResult<()> {
     macro_rules! test {
-        ($a:expr, $b:expr) => {{
-            if $a == $b {
+        ($lhs:expr, $rhs:expr) => {{
+            if $lhs == $rhs {
                 Ok(())
             } else {
                 Err(error(format!(
                     "assertion failed: {a} != {b}",
-                    a = $a,
-                    b = $b,
+                    a = $lhs,
+                    b = $rhs,
                 )))
             }
         }};
     }
 
     // TODO: dedup with vm
-    match (a, b) {
+    match (lhs, rhs) {
         (Value::Nil, Value::Nil) => Ok(()),
-        (Value::Bool(a), Value::Bool(b)) => test!(a, b),
+        (Value::Bool(lhs), Value::Bool(rhs)) => test!(lhs, rhs),
 
-        (Value::Int(a), Value::Int(b)) => test!(a, b),
-        (Value::Int(a), Value::Float(b)) => test!(a as f64, b),
-        (Value::Float(a), Value::Float(b)) => test!(a, b),
-        (Value::Float(a), Value::Int(b)) => test!(a, b as f64),
+        (Value::Int(lhs), Value::Int(rhs)) => test!(lhs, rhs),
+        (Value::Int(lhs), Value::Float(rhs)) => test!(lhs as f64, rhs),
+        (Value::Float(lhs), Value::Float(rhs)) => test!(lhs, rhs),
+        (Value::Float(lhs), Value::Int(rhs)) => test!(lhs, rhs as f64),
 
-        (Value::Object(a), Value::Object(b)) => {
-            if let Some(a) = a.cast::<Str>()
-                && let Some(b) = b.cast::<Str>()
+        (Value::Object(lhs), Value::Object(rhs)) => {
+            if let Some(lhs_str) = lhs.cast::<Str>()
+                && let Some(rhs_str) = rhs.cast::<Str>()
             {
-                test!(a.as_ref(&cx).as_str(), b.as_ref(&cx).as_str())
+                test!(lhs_str.as_ref(cx).as_str(), rhs_str.as_ref(cx).as_str())
             } else {
                 Err(error(format!(
                     "assertion failed: cannot compare types ({}, {})",
-                    a.type_name(),
-                    b.type_name()
+                    lhs.type_name(),
+                    rhs.type_name()
                 )))
             }
         }
@@ -55,17 +55,9 @@ pub fn assert_eq(cx: Context, a: Value, b: Value) -> HebiResult<()> {
 }
 
 // TODO: return an actual Error object
-pub fn r#try<'a>(mut cx: Context<'a>, f: Value<'a>) -> HebiResult<Ret<'a>> {
-    let_root!(in &cx; callee);
-    let callee = f.root(&mut cx, callee);
-
-    let_root!(in &cx; ret);
-    match cx.call(&callee, (), ret) {
-        Ok(v) => cx.ret(v),
-        Err(err) => {
-            let_root!(in &cx; error_msg);
-            let error_msg = Str::new(&cx, error_msg, &err.to_string());
-            cx.ret(error_msg)
-        }
+pub fn r#try<'a>(cx: &mut Context<'a>, func: Value<'a>) -> HebiResult<Value<'a>> {
+    match cx.call(func, ()) {
+        Ok(val) => Ok(val),
+        Err(err) => Ok(cx.new_str(&err.to_string()).into()),
     }
 }

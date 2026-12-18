@@ -8,31 +8,29 @@ use std::{
 use super::Hebi;
 use crate::{
     error::Result,
-    gc::GcPtr,
+    gc::{Root, ValueRoot},
     module::{NativeModule, f},
     panic_message,
-    value::{ModuleProto, ValueRaw},
+    value::ModuleProto,
     vm::Stdio,
 };
 
 fn module(input: &str) -> crate::module::Module {
-    let tokens = crate::token::tokenize(&input);
+    let tokens = crate::token::tokenize(input);
     let ast = match crate::parser::parse(&tokens) {
         Ok(ast) => ast,
         Err(err) => {
-            panic!("{}", err.render(&input));
+            panic!("{}", err.render(input));
         }
     };
-    let module = match crate::codegen::emit("test".into(), &ast, Default::default()) {
-        Ok(m) => m,
-        Err(err) => panic!("{}", err.render(&input)),
-    };
-
-    module
+    match crate::codegen::emit("test".into(), &ast, Default::default()) {
+        Ok(module) => module,
+        Err(err) => panic!("{}", err.render(input)),
+    }
 }
 
-fn take_stdio(r: &mut Hebi) -> (String, String) {
-    let stdout = r
+fn take_stdio(vm: &mut Hebi) -> (String, String) {
+    let stdout = vm
         .stdio()
         .stdout
         .as_any_mut()
@@ -40,7 +38,7 @@ fn take_stdio(r: &mut Hebi) -> (String, String) {
         .unwrap();
     let stdout_s = String::from_utf8(stdout.clone()).unwrap();
     stdout.clear();
-    let stderr = r
+    let stderr = vm
         .stdio()
         .stderr
         .as_any_mut()
@@ -52,17 +50,18 @@ fn take_stdio(r: &mut Hebi) -> (String, String) {
     (stdout_s, stderr_s)
 }
 
-fn snapshot<'vm>(
+fn snapshot(
     input: &str,
-    result: Result<ValueRaw>,
-    r: &mut Hebi,
+    result: Result<ValueRoot>,
+    vm: &mut Hebi,
     module: &crate::module::Module,
-    loaded_module: GcPtr<ModuleProto>,
+    _loaded_module: &Root<ModuleProto>,
 ) -> (String, bool) {
     match result {
         Ok(value) => {
-            let (stdout, stderr) = take_stdio(r);
-            let mut snapshot = format!("SOURCE\n{input}\n\nOK\n{:?}", unsafe { value.as_ref() });
+            let formatted = format!("{:?}", value.debug(vm.heap()));
+            let (stdout, stderr) = take_stdio(vm);
+            let mut snapshot = format!("SOURCE\n{input}\n\nOK\n{formatted}");
             if !stdout.is_empty() {
                 snapshot.write_str("\n\nSTDOUT\n").unwrap();
                 snapshot.write_str(&stdout).unwrap();
@@ -76,7 +75,7 @@ fn snapshot<'vm>(
         }
 
         Err(err) => {
-            let (stdout, stderr) = take_stdio(r);
+            let (stdout, stderr) = take_stdio(vm);
             let mut snapshot = format!(
                 "SOURCE\n{input}\n\nERROR\n{}\n\nDISASM:\n\n{}",
                 err.render(input),
@@ -106,7 +105,7 @@ fn native_modules() -> Vec<NativeModule> {
 
     vec![
         {
-            fn foo(cx: Context<'_>) -> &'static str {
+            fn foo(_cx: &mut Context) -> &'static str {
                 "hello"
             }
 
@@ -126,28 +125,28 @@ fn native_modules() -> Vec<NativeModule> {
             NativeModule::builder("test2")
                 .function(self::f!("reset", {
                     let state = state.clone();
-                    move |cx: Context| {
+                    move |_cx: &mut Context| {
                         let mut state = state.lock().expect("poisoned");
                         state.value = 0;
                     }
                 }))
                 .function(self::f!("inc", {
                     let state = state.clone();
-                    move |cx: Context, n: i64| {
+                    move |_cx: &mut Context, num: i64| {
                         let mut state = state.lock().expect("poisoned");
-                        state.value += n;
+                        state.value += num;
                     }
                 }))
                 .function(self::f!("dec", {
                     let state = state.clone();
-                    move |cx: Context, n: i64| {
+                    move |_cx: &mut Context, num: i64| {
                         let mut state = state.lock().expect("poisoned");
-                        state.value -= n;
+                        state.value -= num;
                     }
                 }))
                 .function(self::f!("get", {
                     let state = state.clone();
-                    move |cx: Context| {
+                    move |_cx: &mut Context| {
                         let state = state.lock().expect("poisoned");
                         state.value
                     }
@@ -162,16 +161,12 @@ fn native_modules() -> Vec<NativeModule> {
             extern_data!(Foo);
 
             impl Foo {
-                fn new<'a>(cx: Context<'a>, value: i64) -> HebiResult<Ret<'a>> {
-                    crate::prelude::let_root!(in &cx; buf);
-                    let buf = ExternAny::new(&cx, buf, Foo { value });
-
-                    cx.ret(buf)
+                fn new<'a>(cx: &mut Context<'a>, value: i64) -> Local<'a, ExternAny> {
+                    cx.new_extern(Foo { value })
                 }
 
-                fn value(cx: Context, foo: Extern<Foo>) -> HebiResult<i64> {
-                    let foo = foo.as_ref(&cx);
-                    Ok(foo.value)
+                fn value(cx: &mut Context, foo: Extern<Foo>) -> i64 {
+                    foo.as_ref(cx).value
                 }
             }
 
@@ -182,16 +177,12 @@ fn native_modules() -> Vec<NativeModule> {
             extern_data!(Bar);
 
             impl Bar {
-                fn new<'a>(cx: Context<'a>, value: i64) -> HebiResult<Ret<'a>> {
-                    crate::prelude::let_root!(in &cx; buf);
-                    let v = ExternAny::new(&cx, buf, Bar { value });
-
-                    cx.ret(v)
+                fn new<'a>(cx: &mut Context<'a>, value: i64) -> Local<'a, ExternAny> {
+                    cx.new_extern(Bar { value })
                 }
 
-                fn value(cx: Context, bar: Extern<Bar>) -> HebiResult<i64> {
-                    let bar = bar.as_ref(&cx);
-                    Ok(bar.value)
+                fn value(cx: &mut Context, bar: Extern<Bar>) -> i64 {
+                    bar.as_ref(cx).value
                 }
             }
 
@@ -212,22 +203,17 @@ fn vm() -> Hebi {
     })
 }
 
+#[derive(Default)]
 struct Options {
     module_test: bool,
 }
 
-impl Default for Options {
-    fn default() -> Self {
-        Self { module_test: false }
+fn parse_options(line: &str) -> Options {
+    let mut opts = Options::default();
+    if line.contains("module") {
+        opts.module_test = true;
     }
-}
-
-fn parse_options(s: &str) -> Options {
-    let mut o = Options::default();
-    if s.contains("module") {
-        o.module_test = true;
-    }
-    o
+    opts
 }
 
 #[glob_test::glob("../../tests/inputs/run/*.hi")]
@@ -245,6 +231,7 @@ fn run(path: &Path) {
     } else {
         &format!("do {{\n{input}\n}}")
     };
+
     let snapshot1 = match catch_unwind(AssertUnwindSafe(|| {
         let module = module(input);
         let native_modules = native_modules();
@@ -260,19 +247,19 @@ fn run(path: &Path) {
         // ensuring it has the same result.
         let run1 = snapshot(
             input,
-            vm.run(loaded_module),
+            vm.run(&loaded_module),
             &mut vm,
             &module,
-            loaded_module,
+            &loaded_module,
         );
 
         let run2 = if option_env!("NO_RUN_TWICE").is_none() {
             Some(snapshot(
                 input,
-                vm.run(loaded_module),
+                vm.run(&loaded_module),
                 &mut vm,
                 &module,
-                loaded_module,
+                &loaded_module,
             ))
         } else {
             None
@@ -307,32 +294,30 @@ fn run(path: &Path) {
 // using the same VM.
 #[test]
 fn separate_modules() {
-    let a = module(r#"fn f(a) { a } f(10)"#);
-    let b = module(r#"100 + 200"#);
+    let mod_a = module(r#"fn f(a) { a } f(10)"#);
+    let mod_b = module(r#"100 + 200"#);
 
     let mut vm = vm();
-    let a = vm.load(&a);
-    let a = vm.run(a).unwrap();
-    let a = unsafe { a.as_ref() };
-    let a = format!("{a:?}");
-    let b = vm.load(&b);
-    let b = vm.run(b).unwrap();
-    let b = unsafe { b.as_ref() };
-    let b = format!("{b:?}");
+    let loaded_a = vm.load(&mod_a);
+    let res_a = vm.run(&loaded_a).unwrap();
+    let text_a = format!("{:?}", res_a.debug(vm.heap()));
+    let loaded_b = vm.load(&mod_b);
+    let res_b = vm.run(&loaded_b).unwrap();
+    let text_b = format!("{:?}", res_b.debug(vm.heap()));
 
-    assert_eq!(a, "Int(10)");
-    assert_eq!(b, "Int(300)");
+    assert_eq!(text_a, "Int(10)");
+    assert_eq!(text_b, "Int(300)");
 }
 
 #[test]
 fn stack_unwinding() {
     let src = "panic()";
-    let m = module(src);
+    let compiled = module(src);
 
     let mut vm = vm();
-    let l = vm.load(&m);
-    let (s0, f0) = snapshot(src, vm.run(l), &mut vm, &m, l);
-    let (s1, f1) = snapshot(src, vm.run(l), &mut vm, &m, l);
+    let loaded = vm.load(&compiled);
+    let (s0, f0) = snapshot(src, vm.run(&loaded), &mut vm, &compiled, &loaded);
+    let (s1, f1) = snapshot(src, vm.run(&loaded), &mut vm, &compiled, &loaded);
 
     assert_eq!(s0, s1);
     assert_eq!(f0, f1);
@@ -345,22 +330,22 @@ fn nested_enter() {
         fn bad() {
             let mut vm = vm();
             // shouldn't even get here
-            let m = vm.load(&module("panic()"));
-            vm.run(m).ok();
+            let compiled = vm.load(&module("panic()"));
+            vm.run(&compiled).ok();
         }
 
-        let m = NativeModule::builder("bad")
+        let native = NativeModule::builder("bad")
             .function(self::f!(bad))
             .finish();
         let mut vm = vm();
-        vm.register(&m);
-        let m = vm.load(&module(
+        vm.register(&native);
+        let loaded = vm.load(&module(
             "
             import {bad} from bad
             bad()
         ",
         ));
-        vm.run(m)
+        vm.run(&loaded)
     }));
 
     assert!(result.is_err());
@@ -377,24 +362,99 @@ print("before")
 sleep(1)
 print("after")
 "#;
-    let m = module(src);
+    let compiled = module(src);
 
-    let n = NativeModule::builder("eepy")
-        .function(self::f!(async "sleep", async |n: i64| {
-            smol::Timer::after(std::time::Duration::from_millis(n as u64)).await;
+    let native = NativeModule::builder("eepy")
+        .function(self::f!(async "sleep", async |ms: i64| {
+            smol::Timer::after(std::time::Duration::from_millis(ms as u64)).await;
         }))
         .finish();
 
     let mut vm = vm();
-    vm.register(&n);
-    let l = vm.load(&m);
+    vm.register(&native);
+    let loaded = vm.load(&compiled);
 
-    let result = smol::block_on(async { vm.run_async(l).await });
+    let result = smol::block_on(async { vm.run_async(&loaded).await });
 
-    let (s, _) = snapshot(src, result, &mut vm, &m, l);
+    let (snap, _) = snapshot(src, result, &mut vm, &compiled, &loaded);
 
     #[cfg(not(miri))]
     {
-        insta::assert_snapshot!(s);
+        insta::assert_snapshot!(snap);
     }
+}
+
+#[test]
+fn gc_host_scopes_slots_and_extern_roots() {
+    use crate::prelude::*;
+
+    #[derive(Debug)]
+    struct Holder {
+        item: Root<Str>,
+    }
+    extern_data!(Holder);
+
+    fn make_holder<'a>(cx: &mut Context<'a>, text: Local<'a, Str>) -> Local<'a, ExternAny> {
+        let root = text.root(cx);
+        cx.new_extern(Holder { item: root })
+    }
+
+    fn read_holder<'a>(cx: &mut Context<'a>, holder: Extern<'a, Holder>) -> Local<'a, Str> {
+        let text = holder.as_ref(cx).item.as_ref(cx).as_str().to_owned();
+        cx.new_str(&text)
+    }
+
+    fn escape_test<'a>(cx: &mut Context<'a>, callback: Value<'a>) -> HebiResult<Local<'a, Str>> {
+        let mut slot = cx.new_value_slot();
+        for idx in 0..20 {
+            let val = cx.call(callback, (idx as i64,))?;
+            let _ = slot.set(cx, val);
+        }
+
+        let escaped = cx.escapable_scope(|inner, escape| {
+            let _junk = inner.new_str("discarded-temp");
+            let kept = inner.new_str("escaped-ok");
+            escape.escape(inner, kept)
+        });
+
+        Ok(escaped)
+    }
+
+    let native = NativeModule::builder("gc_test")
+        .function(self::f!(make_holder))
+        .function(self::f!(read_holder))
+        .function(self::f!(escape_test))
+        .finish();
+
+    let src = r#"
+import {make_holder, read_holder, escape_test} from "gc_test"
+
+fn run_closure() {
+    let prefix = "held-"
+    let alloc_many = fn(n) {
+        let list = [prefix, n]
+        list
+    }
+    let escaped = escape_test(alloc_many)
+    let holder = make_holder(prefix)
+    let i = 0
+    while i < 1500 {
+        let tmp = [i, i + 1]
+        i = i + 1
+    }
+    [escaped, read_holder(holder)]
+}
+run_closure()
+"#;
+
+    let compiled = module(src);
+    let mut vm = vm();
+    vm.register(&native);
+    let loaded = vm.load(&compiled);
+
+    let result = vm.run(&loaded).unwrap();
+    vm.gc();
+    let formatted = format!("{:?}", result.debug(vm.heap()));
+    assert_eq!(formatted, r#"["escaped-ok", "held-"]"#);
+    assert!(vm.heap().stats().collections() >= 2);
 }

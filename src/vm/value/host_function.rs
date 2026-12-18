@@ -4,26 +4,44 @@ use crate::{
     Error,
     codegen::opcodes::{Reg, Sp, Vm},
     error::{Result, error, error_span},
-    gc::{GcRoot, GcUninitRoot, ValueRoot},
-    module::{
-        TryIntoHebiValueRaw,
-        native::{Ret, TryIntoHebiArgs},
-    },
+    module::{Value, native::TryIntoHebiArgs},
     span::Span,
-    value::{Closure, Function},
+    value::{ExternAny, List, Str, Table, external::ExternData},
     vm::{
         CallFrame, Invariant, Stdio, VmError, dispatch_loop,
-        gc::{GcPtr, GcRef, Heap, Trace},
+        gc::{AnyId, Escaper, Heap, Id, Local, LocalSlot, Managed, ValueSlot},
         maybe_grow_stack, prepare_call, prepare_closure_call,
-        value::{Str, ValueRaw},
+        value::ValueRaw,
     },
 };
 
+pub(crate) struct HandleScopeGuard {
+    vm: Vm,
+    base_depth: usize,
+}
+
+impl HandleScopeGuard {
+    #[inline]
+    pub(crate) fn enter(vm: Vm) -> Self {
+        let base_depth = unsafe { (*vm.heap()).handle_depth() };
+        Self { vm, base_depth }
+    }
+}
+
+impl Drop for HandleScopeGuard {
+    #[inline]
+    fn drop(&mut self) {
+        unsafe {
+            (*self.vm.heap()).truncate_handles(self.base_depth);
+        }
+    }
+}
+
+/// Execution context passed to host functions, branded with handle-scope lifetime `'a`.
 pub struct Context<'a> {
     vm: Vm,
     stack_base: usize,
     nargs: u8,
-    // _lifetime: PhantomData<&'a ()>,
     _lifetime: Invariant<'a>,
 }
 
@@ -45,48 +63,27 @@ impl<'a> Context<'a> {
         }
 
         let mut args = [const { ValueRaw::Nil }; N];
-        for i in 0..N {
+        for (index, slot) in args.iter_mut().enumerate() {
             unsafe {
-                args[i] = self.arg_unchecked(i as u8);
+                *slot = self.arg_unchecked(index as u8);
             }
         }
         Ok(args)
     }
 
     #[inline]
-    pub(crate) fn arg(&self, i: u8) -> Option<ValueRaw> {
-        if i >= self.nargs {
-            return None;
-        }
-
-        Some(unsafe { self.arg_unchecked(i) })
+    pub(crate) unsafe fn arg_unchecked(&self, index: u8) -> ValueRaw {
+        self.sp().at(Reg::new_unchecked(index + 1)).read()
     }
 
     #[inline]
-    pub(crate) unsafe fn arg_unchecked(&self, i: u8) -> ValueRaw {
-        self.sp().at(Reg::new_unchecked(i + 1)).read()
-    }
-
-    #[inline]
-    pub(crate) fn callee(&self) -> GcPtr<HostFunction> {
-        // SAFETY: host call always has a host frame
+    pub(crate) fn callee_id(&self) -> Id<HostFunction> {
         unsafe {
             self.vm
                 .current_frame()
                 .callee()
                 .into_host()
-                .unwrap_unchecked()
-        }
-    }
-
-    #[doc(hidden)]
-    #[inline]
-    pub unsafe fn __unsafe_clone(&self) -> Self {
-        Self {
-            vm: self.vm,
-            stack_base: self.stack_base,
-            nargs: self.nargs,
-            _lifetime: PhantomData,
+                .expect("host call always has a host frame")
         }
     }
 
@@ -96,12 +93,118 @@ impl<'a> Context<'a> {
     }
 
     #[inline]
-    pub fn call<'v, Args: TryIntoHebiArgs>(
+    pub(crate) fn set_arg(&mut self, index: u8, value: ValueRaw) {
+        unsafe {
+            let reg = Reg::new_unchecked(index + 1);
+            *self.sp().at(reg) = value;
+        }
+    }
+
+    /// Roots `raw` in this context's handle scope if it is a managed object.
+    #[inline]
+    pub(crate) fn root_local(&mut self, raw: ValueRaw) -> Value<'a> {
+        let heap = self.heap_mut();
+        if let Some(any) = raw.as_any_id() {
+            heap.push_handle(any);
+        }
+        Value::from_raw(raw, heap.id())
+    }
+
+    /// Allocates a [`Str`] rooted in the active handle scope `'a`.
+    #[inline]
+    pub fn new_str(&mut self, text: &str) -> Local<'a, Str> {
+        let heap = self.heap_mut();
+        let id = Str::alloc(heap, text);
+        heap.push_handle(AnyId::Str(id));
+        Local::from_id(id, heap.id())
+    }
+
+    /// Allocates an empty [`List`] with `capacity`, rooted in the active handle scope `'a`.
+    #[inline]
+    pub fn new_list(&mut self, capacity: usize) -> Local<'a, List> {
+        let heap = self.heap_mut();
+        let id = List::alloc(heap, capacity);
+        heap.push_handle(AnyId::List(id));
+        Local::from_id(id, heap.id())
+    }
+
+    /// Allocates a [`List`] filled with `len` `nil` values, rooted in the active handle scope `'a`.
+    #[inline]
+    pub fn new_list_zeroed(&mut self, len: usize) -> Local<'a, List> {
+        let heap = self.heap_mut();
+        let id = List::alloc_zeroed(heap, len);
+        heap.push_handle(AnyId::List(id));
+        Local::from_id(id, heap.id())
+    }
+
+    /// Allocates an empty [`Table`] with `capacity`, rooted in the active handle scope `'a`.
+    #[inline]
+    pub fn new_table(&mut self, capacity: usize) -> Local<'a, Table> {
+        let heap = self.heap_mut();
+        let id = Table::alloc(heap, capacity);
+        heap.push_handle(AnyId::Table(id));
+        Local::from_id(id, heap.id())
+    }
+
+    /// Allocates an [`ExternAny`] wrapping `data`, rooted in the active handle scope `'a`.
+    #[inline]
+    pub fn new_extern<T: ExternData>(&mut self, data: T) -> Local<'a, ExternAny> {
+        let heap = self.heap_mut();
+        let id = ExternAny::alloc(heap, data);
+        heap.push_handle(AnyId::Extern(id));
+        Local::from_id(id, heap.id())
+    }
+
+    /// Reserves a reusable handle slot in `'a` for loops that allocate temporary objects.
+    #[inline]
+    pub fn new_slot<T: Managed>(&mut self) -> LocalSlot<'a, T> {
+        let heap = self.heap_mut();
+        let slot = heap.reserve_handle_slot();
+        LocalSlot::new(slot, heap.id())
+    }
+
+    /// Reserves a reusable value slot in `'a` for loops that hold dynamic [`Value`]s.
+    #[inline]
+    pub fn new_value_slot(&mut self) -> ValueSlot<'a> {
+        let heap = self.heap_mut();
+        let slot = heap.reserve_handle_slot();
+        ValueSlot::new(slot, heap.id())
+    }
+
+    /// Runs `body` inside a nested handle scope, releasing all handles allocated inside `body`
+    /// upon return or unwind.
+    #[inline]
+    pub fn scope<R>(&mut self, body: impl for<'inner> FnOnce(&mut Context<'inner>) -> R) -> R {
+        let _guard = HandleScopeGuard::enter(self.vm);
+        let mut inner = Context::new(self.vm, self.stack_base, self.nargs);
+        body(&mut inner)
+    }
+
+    /// Runs `body` inside an escapable handle scope.
+    ///
+    /// One slot is reserved in `'a` before entering `'inner`; `body` may promote a single
+    /// inner handle into `'a` through [`Escaper`]. All other handles created in `'inner` are
+    /// released on exit.
+    #[inline]
+    pub fn escapable_scope<R>(
         &mut self,
-        callee: &ValueRoot,
+        body: impl for<'inner> FnOnce(&mut Context<'inner>, Escaper<'a>) -> R,
+    ) -> R {
+        let slot_index = self.heap_mut().reserve_handle_slot();
+        let heap_id = self.heap().id();
+        let _guard = HandleScopeGuard::enter(self.vm);
+        let mut inner = Context::new(self.vm, self.stack_base, self.nargs);
+        let escaper = Escaper::new(slot_index, heap_id);
+        body(&mut inner, escaper)
+    }
+
+    /// Calls a Hebi function, closure, or host function and roots the returned value in `'a`.
+    #[inline]
+    pub fn call<Args: TryIntoHebiArgs>(
+        &mut self,
+        callee: Value<'_>,
         args: Args,
-        ret: GcUninitRoot<'v>,
-    ) -> Result<ValueRoot<'v>> {
+    ) -> Result<Value<'a>> {
         let vm = self.vm;
 
         unsafe {
@@ -112,202 +215,162 @@ impl<'a> Context<'a> {
                 .current_frame()
                 .callee()
                 .into_host()
-                .unwrap_unchecked();
+                .expect("host call always has a host frame");
 
             // the slot after args:
             //   [prev_frame.ret, a0, a1, .., aN, new_frame.ret]
             //                                    ^^^^^^^^^^^^^
-            let ret_reg = Reg::new_unchecked(current_callee.as_ref().arity + 1);
+            let ret_reg = Reg::new_unchecked((*vm.heap()).get(current_callee).arity + 1);
             let nargs = Args::LEN;
 
-            // context: type mismatch between the args. it seems like an off by one?
-
             // 2. do a generic call
-            if let Some(callee) = callee.raw().into_object::<Function>() {
-                if callee.as_ref().nparams != nargs {
-                    return error(format!(
-                        "invalid number of args, expected {} but got {}",
-                        callee.as_ref().nparams,
-                        nargs
-                    ))
-                    .into();
-                }
-
-                let (sp, ip) = prepare_call(callee, ret_reg, vm, 0);
-                let stack_base = sp.ret().offset_from_unsigned(vm.stack_at(0).ret());
-
-                let mut cx = Context::new(self.vm, stack_base, nargs);
-                args.try_into_hebi_args(&mut cx)?;
-
-                match dispatch_loop(vm, ip, stack_base) {
-                    Ok(value) => {
-                        debug_assert!(
-                            vm.current_frame()
-                                .callee()
-                                .into_host()
-                                .is_some_and(|c| { c.into_raw() == current_callee.into_raw() })
-                        );
-
-                        Ok(value.root(&mut *vm.heap(), ret))
+            match callee.raw() {
+                ValueRaw::Function(func_id) => {
+                    let expected = (*vm.heap()).get(func_id).nparams;
+                    if expected != nargs {
+                        return error(format!(
+                            "invalid number of args, expected {expected} but got {nargs}"
+                        ))
+                        .into();
                     }
-                    Err(err) => {
-                        let err = vm.take_error(err);
-                        vm.unwind();
-                        debug_assert!(
-                            vm.current_frame()
-                                .callee()
-                                .into_host()
-                                .is_some_and(|c| { c.into_raw() == current_callee.into_raw() })
-                        );
 
-                        Err(err)
-                    }
-                }
-            } else if let Some(callee) = callee.raw().into_object::<Closure>() {
-                if callee.as_ref().func.as_ref().nparams != nargs {
-                    return error(format!(
-                        "invalid number of args, expected {} but got {}",
-                        callee.as_ref().func.as_ref().nparams,
-                        nargs
-                    ))
-                    .into();
-                }
+                    let (sp, ip) = prepare_call(func_id, ret_reg, vm, 0);
+                    let stack_base = sp.ret().offset_from_unsigned(vm.stack_at(0).ret());
 
-                let (sp, ip) = prepare_closure_call(callee, ret_reg, vm, 0);
-                let stack_base = sp.ret().offset_from_unsigned(vm.stack_at(0).ret());
+                    let mut call_cx = Context::new(self.vm, stack_base, nargs);
+                    args.try_into_hebi_args(&mut call_cx)?;
 
-                let mut cx = Context::new(self.vm, stack_base, nargs);
-                args.try_into_hebi_args(&mut cx)?;
-
-                match dispatch_loop(vm, ip, stack_base) {
-                    Ok(value) => {
-                        debug_assert!(
-                            vm.current_frame()
-                                .callee()
-                                .into_host()
-                                .is_some_and(|c| { c.into_raw() == current_callee.into_raw() })
-                        );
-
-                        Ok(value.root(&mut *vm.heap(), ret))
-                    }
-                    Err(err) => {
-                        let err = vm.take_error(err);
-                        vm.unwind();
-                        debug_assert!(
-                            vm.current_frame()
-                                .callee()
-                                .into_host()
-                                .is_some_and(|c| { c.into_raw() == current_callee.into_raw() })
-                        );
-
-                        Err(err)
+                    match dispatch_loop(vm, ip, stack_base) {
+                        Ok(value) => {
+                            debug_assert!(
+                                vm.current_frame()
+                                    .callee()
+                                    .into_host()
+                                    .is_some_and(|id| id == current_callee)
+                            );
+                            Ok(self.root_local(value))
+                        }
+                        Err(err) => {
+                            let err = vm.take_error(err);
+                            vm.unwind();
+                            debug_assert!(
+                                vm.current_frame()
+                                    .callee()
+                                    .into_host()
+                                    .is_some_and(|id| id == current_callee)
+                            );
+                            Err(err)
+                        }
                     }
                 }
-            } else if let Some(callee) = callee.raw().into_object::<HostFunction>() {
-                if callee.as_ref().arity != nargs {
-                    return error(format!(
-                        "invalid number of args, expected {} but got {}",
-                        callee.as_ref().arity,
-                        nargs
-                    ))
-                    .into();
+                ValueRaw::Closure(closure_id) => {
+                    let func_id = (*vm.heap()).get(closure_id).func;
+                    let expected = (*vm.heap()).get(func_id).nparams;
+                    if expected != nargs {
+                        return error(format!(
+                            "invalid number of args, expected {expected} but got {nargs}"
+                        ))
+                        .into();
+                    }
+
+                    let (sp, ip) = prepare_closure_call(closure_id, ret_reg, vm, 0);
+                    let stack_base = sp.ret().offset_from_unsigned(vm.stack_at(0).ret());
+
+                    let mut call_cx = Context::new(self.vm, stack_base, nargs);
+                    args.try_into_hebi_args(&mut call_cx)?;
+
+                    match dispatch_loop(vm, ip, stack_base) {
+                        Ok(value) => {
+                            debug_assert!(
+                                vm.current_frame()
+                                    .callee()
+                                    .into_host()
+                                    .is_some_and(|id| id == current_callee)
+                            );
+                            Ok(self.root_local(value))
+                        }
+                        Err(err) => {
+                            let err = vm.take_error(err);
+                            vm.unwind();
+                            debug_assert!(
+                                vm.current_frame()
+                                    .callee()
+                                    .into_host()
+                                    .is_some_and(|id| id == current_callee)
+                            );
+                            Err(err)
+                        }
+                    }
                 }
+                ValueRaw::HostFunction(host_id) => {
+                    let expected = (*vm.heap()).get(host_id).arity;
+                    if expected != nargs {
+                        return error(format!(
+                            "invalid number of args, expected {expected} but got {nargs}"
+                        ))
+                        .into();
+                    }
 
-                maybe_grow_stack(
-                    vm,
-                    vm.current_frame().stack_base() as usize + ret_reg.zx(),
-                    1 + nargs as usize,
-                );
+                    maybe_grow_stack(
+                        vm,
+                        vm.current_frame().stack_base() as usize + ret_reg.zx(),
+                        1 + nargs as usize,
+                    );
 
-                let mut cx = {
                     let stack_base = vm.current_frame().stack_base() + (ret_reg.get() as u32);
-                    let return_addr = 0; // return to host
-                    debug_assert!(vm.has_enough_stack_space(
-                        stack_base as usize,
-                        1 + callee.as_ref().arity as usize
-                    ));
-                    vm.push_frame(CallFrame::host(callee, stack_base, return_addr));
-                    Context::new(vm, stack_base as usize, nargs)
-                };
+                    let return_addr = 0;
+                    debug_assert!(
+                        vm.has_enough_stack_space(stack_base as usize, 1 + expected as usize)
+                    );
+                    vm.push_frame(CallFrame::host(host_id, stack_base, return_addr));
 
-                args.try_into_hebi_args(&mut cx)?;
+                    let result = {
+                        let _guard = HandleScopeGuard::enter(vm);
+                        let mut call_cx = Context::new(vm, stack_base as usize, nargs);
+                        args.try_into_hebi_args(&mut call_cx)?;
+                        let callback = Rc::clone(&(*vm.heap()).get(host_id).f);
+                        callback(&mut call_cx)
+                    };
 
-                let result = (callee.as_ref().f)(cx);
-                match result {
-                    Ok(value) => {
-                        debug_assert!(
-                            vm.current_frame()
-                                .callee()
-                                .into_host()
-                                .is_some_and(|c| { c.into_raw() == callee.into_raw() })
-                        );
-                        vm.pop_frame_unchecked();
-                        debug_assert!(
-                            vm.current_frame()
-                                .callee()
-                                .into_host()
-                                .is_some_and(|c| { c.into_raw() == current_callee.into_raw() })
-                        );
-
-                        Ok(value.root(&mut *vm.heap(), ret))
-                    }
-                    Err(err) => {
-                        vm.unwind();
-                        debug_assert!(
-                            vm.current_frame()
-                                .callee()
-                                .into_host()
-                                .is_some_and(|c| { c.into_raw() == callee.into_raw() }),
-                            "expected frame {} but got {}",
-                            callee.as_ref().name.as_ref().as_str(),
-                            vm.current_frame().name().as_ref().as_str(),
-                        );
-                        vm.pop_frame_unchecked();
-                        debug_assert!(
-                            vm.current_frame()
-                                .callee()
-                                .into_host()
-                                .is_some_and(|c| { c.into_raw() == current_callee.into_raw() })
-                        );
-
-                        let err = vm.take_error(VmError::Host);
-                        return Err(err);
+                    match result {
+                        Ok(value) => {
+                            debug_assert!(
+                                vm.current_frame()
+                                    .callee()
+                                    .into_host()
+                                    .is_some_and(|id| id == host_id)
+                            );
+                            vm.pop_frame_unchecked();
+                            debug_assert!(
+                                vm.current_frame()
+                                    .callee()
+                                    .into_host()
+                                    .is_some_and(|id| id == current_callee)
+                            );
+                            Ok(self.root_local(value))
+                        }
+                        Err(()) => {
+                            vm.unwind();
+                            debug_assert!(
+                                vm.current_frame()
+                                    .callee()
+                                    .into_host()
+                                    .is_some_and(|id| id == host_id)
+                            );
+                            vm.pop_frame_unchecked();
+                            debug_assert!(
+                                vm.current_frame()
+                                    .callee()
+                                    .into_host()
+                                    .is_some_and(|id| id == current_callee)
+                            );
+                            Err(vm.take_error(VmError::Host))
+                        }
                     }
                 }
-            } else {
-                return error("this value cannot be called").into();
+                _ => error("this value cannot be called").into(),
             }
         }
-    }
-
-    /// Return a managed value.
-    ///
-    /// Note that just calling this is not enough: The resulting `Ret`
-    /// type _must_ be returned from the function.
-    #[inline]
-    pub fn ret<T>(mut self, v: T) -> Result<Ret<'a>>
-    where
-        T: TryIntoHebiValueRaw,
-    {
-        // SAFETY: rooted by `v` while being written,
-        // and by stack afterwards.
-        unsafe {
-            let v = v.try_into_hebi_value_raw(&mut self)?;
-            self.ret_raw(v)
-        }
-    }
-
-    /// Return a managed value.
-    ///
-    /// Note that just calling this is not enough: The resulting `Ret`
-    /// type _must_ be returned from the function.
-    ///
-    /// ## Safety
-    /// - If `v` holds an object, the object must still be live.
-    #[inline]
-    pub unsafe fn ret_raw(self, v: ValueRaw) -> Result<Ret<'a>> {
-        *self.sp().ret() = v;
-        Ok(Ret::new())
     }
 
     #[inline]
@@ -327,7 +390,7 @@ impl<'a> Context<'a> {
 
     #[doc(hidden)]
     #[inline]
-    pub unsafe fn __write_error(&mut self, error: Error) {
+    pub fn __write_error(&mut self, error: Error) {
         unsafe { self.vm.write_error(error) }
     }
 }
@@ -335,112 +398,60 @@ impl<'a> Context<'a> {
 impl std::ops::Deref for Context<'_> {
     type Target = Heap;
 
+    #[inline]
     fn deref(&self) -> &Self::Target {
         self.heap()
     }
 }
 
 impl std::ops::DerefMut for Context<'_> {
+    #[inline]
     fn deref_mut(&mut self) -> &mut Self::Target {
         self.heap_mut()
     }
 }
 
 pub(crate) type HostFunctionCallback =
-    Rc<dyn for<'a> Fn(Context<'a>) -> Result<ValueRaw, ()> + 'static>;
+    Rc<dyn for<'a> Fn(&mut Context<'a>) -> Result<ValueRaw, ()> + 'static>;
 
-pub(crate) type HostFunctionCallbackRaw = for<'a> fn(Context<'a>) -> Result<ValueRaw, ()>;
+pub(crate) type HostFunctionCallbackRaw = for<'a> fn(&mut Context<'a>) -> Result<ValueRaw, ()>;
 
 pub struct HostFunction {
-    pub(crate) name: GcPtr<Str>,
+    pub(crate) name: Id<Str>,
     pub(crate) arity: u8,
     pub(crate) upvalues: Box<[ValueRaw]>,
     pub(crate) f: HostFunctionCallback,
 }
 
 impl HostFunction {
-    #[inline(never)]
-    pub fn alloc(heap: &Heap, name: GcPtr<Str>, arity: u8, f: HostFunctionCallback) -> GcPtr<Self> {
-        heap.alloc_no_gc(|ptr| unsafe {
-            (*ptr).write(Self {
-                name,
-                arity,
-                upvalues: Box::new([]),
-                f,
-            });
+    pub(crate) fn alloc(
+        heap: &mut Heap,
+        name: Id<Str>,
+        arity: u8,
+        callback: HostFunctionCallback,
+    ) -> Id<Self> {
+        heap.alloc(Self {
+            name,
+            arity,
+            upvalues: Box::new([]),
+            f: callback,
         })
     }
 
-    #[inline(never)]
-    pub fn new<'a>(
-        heap: &Heap,
-        root: GcUninitRoot<'a>,
-        name: &GcRoot<'a, Str>,
-        arity: u8,
-        f: HostFunctionCallback,
-    ) -> GcRoot<'a, Self> {
-        let ptr = Self::alloc(heap, name.as_ptr(), arity, f);
-        unsafe { root.init_raw(ptr) }
-    }
-
-    // NOTE: `upvalues` are not initialized by this function,
-    // they must be initialized manually.
-    #[inline(never)]
-    pub fn alloc_closure(
-        heap: &Heap,
-        name: GcPtr<Str>,
+    // NOTE: `upvalues` are initialized to `nil` by this function,
+    // and must be populated by the caller.
+    pub(crate) fn alloc_closure(
+        heap: &mut Heap,
+        name: Id<Str>,
         arity: u8,
         num_upvalues: usize,
-        f: HostFunctionCallback,
-    ) -> GcPtr<Self> {
-        let upvalues = vec![ValueRaw::Nil; num_upvalues].into_boxed_slice();
-
-        heap.alloc_no_gc(|ptr| unsafe {
-            (*ptr).write(Self {
-                name,
-                arity,
-                upvalues,
-                f,
-            });
+        callback: HostFunctionCallback,
+    ) -> Id<Self> {
+        heap.alloc(Self {
+            name,
+            arity,
+            upvalues: vec![ValueRaw::Nil; num_upvalues].into_boxed_slice(),
+            f: callback,
         })
-    }
-
-    #[inline(never)]
-    pub fn new_closure<'a>(
-        heap: &Heap,
-        root: GcUninitRoot<'a>,
-        name: &GcRoot<'a, Str>,
-        arity: u8,
-        upvalues: &[ValueRoot<'a>],
-        f: HostFunctionCallback,
-    ) -> GcRoot<'a, Self> {
-        let ptr = Self::alloc_closure(heap, name.as_ptr(), arity, upvalues.len(), f);
-
-        unsafe {
-            for i in 0..upvalues.len() {
-                ptr.as_mut().upvalues[i] = upvalues[i].raw();
-            }
-        }
-        unsafe { root.init_raw(ptr) }
-    }
-}
-
-unsafe impl Trace for HostFunction {
-    vtable!(HostFunction);
-
-    unsafe fn trace(&self, tracer: &crate::vm::gc::Tracer) {
-        tracer.visit(self.name);
-        for v in &self.upvalues {
-            tracer.visit_value(*v);
-        }
-    }
-}
-
-impl std::fmt::Debug for GcRef<'_, HostFunction> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let name = GcRef::map(self, |this| &this.name);
-        f.debug_struct("HostFunction")
-            .field("name", &name)
-            .finish_non_exhaustive()
     }
 }

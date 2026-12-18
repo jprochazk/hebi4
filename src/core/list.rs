@@ -1,122 +1,117 @@
 use crate::{
-    gc::GcPtr,
+    gc::{AnyId, Id},
     prelude::*,
     value::{ValueRaw, host_function::HostFunction},
 };
 
 pub fn map<'a>(
-    mut cx: Context<'a>,
-    list: Param<'a, List>,
+    cx: &mut Context<'a>,
+    list: Local<'a, List>,
     callee: Value<'a>,
-) -> HebiResult<Ret<'a>> {
-    reroot!(in cx; list = list);
+) -> HebiResult<Local<'a, List>> {
+    let len = list.len(cx);
+    let new_list = cx.new_list_zeroed(len);
 
-    let_root!(in cx; root);
-    let callee = callee.root(&mut cx, root);
+    for index in 0..len {
+        cx.scope(|inner| {
+            let item = list
+                .get_local(inner, index)
+                .expect("index is within list bounds");
+            let ret = inner.call(callee, (item,))?;
+            new_list
+                .set(inner, index, ret)
+                .expect("index is within new_list bounds");
 
-    let len = list.as_ref(&cx).len();
+            // NOTE: the old list's size can change because the
+            // user may have a reference to it. New list's size
+            // can't, because the only reference we have is the
+            // one above.
+            if list.len(inner) != len {
+                return error("list size changed during `map`").into();
+            }
 
-    let_root!(in cx; new_list);
-    let new_list = List::new_zeroed(&cx, new_list, len);
-
-    for i in 0..len {
-        // TODO: reusable roots?
-        let_root!(in cx; value);
-        // SAFETY: `i` is in bounds for `list`
-        let value = unsafe { list.as_ref(&cx).get_unchecked(i) }.root(&cx, value);
-
-        let_root!(in cx; ret);
-        let ret = cx.call(&callee, (&value,), ret)?;
-
-        // SAFETY: `i` is in bounds for `new_list`
-        unsafe {
-            new_list.as_mut(&mut cx).set_raw_unchecked(i, ret.raw());
-        }
-
-        // NOTE: the old list's size can change because the
-        // user may have a reference to it. New list's size
-        // can't, because the only reference we have is the
-        // one above.
-        if list.as_ref(&cx).len() != len {
-            return error("list size changed during `map`").into();
-        }
+            Ok(())
+        })?;
     }
 
-    cx.ret(new_list)
+    Ok(new_list)
 }
 
 pub fn append<'a>(
-    mut cx: Context<'a>,
-    mut list: Param<'a, List>,
+    cx: &mut Context<'a>,
+    list: Local<'a, List>,
     value: Value<'a>,
-) -> HebiResult<Ret<'a>> {
-    let_root!(in cx; value_root);
-    let value = value.root(&mut cx, value_root);
-    list.as_mut(&mut cx).push(value);
-
-    cx.ret(list)
+) -> Local<'a, List> {
+    list.push(cx, value);
+    list
 }
 
-pub fn list_len(cx: Context, list: Param<List>) -> i64 {
-    list.as_ref(&cx).len() as i64
+pub fn list_len(cx: &mut Context, list: Local<List>) -> i64 {
+    list.len(cx) as i64
 }
 
-pub fn list_iter<'a>(cx: Context<'a>, list: Param<'a, List>) -> HebiResult<Ret<'a>> {
-    let ptr = unsafe { make_list_iter_raw(&cx, list.as_ptr()) };
-    unsafe { cx.ret_raw(ValueRaw::Object(ptr.as_any())) }
+pub fn list_iter<'a>(cx: &mut Context<'a>, list: Local<'a, List>) -> Local<'a, HostFunction> {
+    let iter_id = make_list_iter_raw(cx.heap_mut(), list.id());
+    cx.heap_mut().push_handle(AnyId::HostFunction(iter_id));
+    Local::from_id(iter_id, cx.heap().id())
 }
 
 // exposed like this so it can be directly dispatched by VM
-pub(crate) unsafe fn make_list_iter_raw(heap: &Heap, list: GcPtr<List>) -> GcPtr<HostFunction> {
+pub(crate) fn make_list_iter_raw(heap: &mut Heap, list_id: Id<List>) -> Id<HostFunction> {
     // TODO: string interning
     let name = Str::alloc(heap, "@list_iter");
-    let arity = 0;
-    let num_upvalues = 3; // (list, initial_len, index)
-    let func = HostFunction::alloc_closure(
+    let initial_len = heap.get(list_id).len() as i64;
+    let func_id = HostFunction::alloc_closure(
         heap,
         name,
-        arity,
-        num_upvalues,
+        0,
+        3, // (list, initial_len, index)
         crate::__f!(list_iter_step).callback().clone(),
     );
 
-    func.as_mut().upvalues[0] = ValueRaw::Object(list.as_any());
-    func.as_mut().upvalues[1] = ValueRaw::Int(list.as_ref().len() as i64);
-    func.as_mut().upvalues[2] = ValueRaw::Int(0);
+    let upvalues = &mut heap.get_mut(func_id).upvalues;
+    upvalues[0] = ValueRaw::List(list_id);
+    upvalues[1] = ValueRaw::Int(initial_len);
+    upvalues[2] = ValueRaw::Int(0);
 
-    func
+    func_id
 }
 
-fn list_iter_step<'a>(cx: Context<'a>) -> HebiResult<Ret<'a>> {
-    // We care greatly about the performance of this function, so we avoid using roots.
-    // SAFETY:
-    // - `list` is reachable from `cx.callee.upvalues`, which is reachable from call stack.
-    // - We have exactly 3 upvalues with types [List, Int, Int] - see `make_list_iter_raw`.
-    unsafe {
-        let callee = cx.callee();
+fn list_iter_step<'a>(cx: &mut Context<'a>) -> HebiResult<Value<'a>> {
+    let callee_id = cx.callee_id();
+    let upvalues = &cx.heap().get(callee_id).upvalues;
+    let ValueRaw::List(list_id) = upvalues[0] else {
+        unreachable!("list_iter upvalue 0 is always a List");
+    };
+    let ValueRaw::Int(initial_len) = upvalues[1] else {
+        unreachable!("list_iter upvalue 1 is always an Int");
+    };
+    let ValueRaw::Int(index) = upvalues[2] else {
+        unreachable!("list_iter upvalue 2 is always an Int");
+    };
 
-        let [list, initial_len, index]: [ValueRaw; 3] =
-            callee.as_ref().upvalues[..].try_into().unwrap_unchecked();
+    let initial_len = initial_len as usize;
+    let index = index as usize;
 
-        let list = list.into_object::<List>().unwrap_unchecked();
-        let initial_len = initial_len.int_unchecked() as usize;
-        let index = index.int_unchecked() as usize;
-
-        // List can be mutated between calls to step, which is illegal.
-        // We check this _before_ bounds checking.
-        if list.as_ref().len() != initial_len {
-            return error("list size changed during iteration").into();
-        }
-
-        // Done, signal `nil`.
-        if index >= list.as_ref().len() {
-            return cx.ret(ValueRoot::Nil);
-        }
-
-        // Not done, increment index and return current item.
-        callee.as_mut().upvalues[2] = ValueRaw::Int((index + 1) as i64);
-
-        let item = list.as_ref().get_unchecked(index).raw();
-        cx.ret_raw(item)
+    // List can be mutated between calls to step, which is illegal.
+    // We check this _before_ bounds checking.
+    let list_len = cx.heap().get(list_id).len();
+    if list_len != initial_len {
+        return error("list size changed during iteration").into();
     }
+
+    // Done, signal `nil`.
+    if index >= list_len {
+        return Ok(Value::Nil);
+    }
+
+    // Not done, increment index and return current item.
+    let item = cx
+        .heap()
+        .get(list_id)
+        .get_raw(index)
+        .expect("index is within list bounds");
+    cx.heap_mut().get_mut(callee_id).upvalues[2] = ValueRaw::Int((index + 1) as i64);
+
+    Ok(Value::from_raw(item, cx.heap().id()))
 }

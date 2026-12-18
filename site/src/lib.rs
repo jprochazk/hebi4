@@ -176,10 +176,10 @@ pub fn run(code: &str, enable_dce: bool, output_callback: js_sys::Function) -> R
 
             let mut vm = Hebi::new().with_stdio(stdio);
             let loaded_module = vm.load(&module);
-            match vm.run(loaded_module) {
-                Ok(v) => {
+            match vm.run(&loaded_module) {
+                Ok(value) => {
                     result.success = true;
-                    result.output = format!("{:?}", unsafe { v.as_ref() });
+                    result.output = format!("{:?}", value.debug(vm.heap()));
                 }
                 Err(err) => {
                     result.success = false;

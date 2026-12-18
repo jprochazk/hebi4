@@ -3,110 +3,40 @@ mod native;
 use hashbrown::HashMap;
 use rustc_hash::FxBuildHasher;
 
+pub(crate) use self::native::NativeModuleProto;
 use super::{Function, ValueRaw};
 use crate::{
     codegen::opcodes::FnId,
-    gc::Tracer,
     module::{FuncInfo, ImportBinding, Literal, Module, NativeModule},
-    value::host_function::HostFunction,
     vm::{
-        gc::{GcPtr, GcRef, GcRefMut, GcRoot, GcUninitRoot, Heap, Trace, let_root},
-        value::{Str, closure::ClosureProto, module::native::NativeModuleProto},
+        gc::{Heap, Id, MarkQueue},
+        value::{Str, closure::ClosureProto, host_function::HostFunction},
     },
 };
 
 pub struct ModuleProto {
-    pub(crate) name: GcPtr<Str>,
+    pub(crate) name: Id<Str>,
     pub(crate) main: FnId,
-    pub(crate) functions: Box<[GcPtr<Function>]>,
+    pub(crate) functions: Box<[Id<Function>]>,
     pub(crate) module_vars: Box<[ValueRaw]>,
 }
 
-impl<'a> GcRef<'a, ModuleProto> {
+impl ModuleProto {
     #[inline]
-    pub(crate) fn get_function(&self, id: FnId) -> Option<GcRef<'a, Function>> {
-        GcRef::map_opt(self, |this| this.functions.get(id.zx()))
-    }
-
-    #[inline]
-    pub(crate) unsafe fn get_function_unchecked(&self, id: FnId) -> GcRef<'a, Function> {
-        GcRef::map(self, |this| unsafe {
-            this.functions.get_unchecked(id.zx())
-        })
+    pub(crate) fn get_function(&self, id: FnId) -> Id<Function> {
+        self.functions[id.zx()]
     }
 
     #[inline]
-    pub(crate) fn main(&self) -> GcRef<'a, Function> {
-        GcRef::map(self, |this| &this.functions[this.main.zx()])
-    }
-
-    #[inline]
-    pub(crate) fn functions(&self) -> Functions<'a> {
-        Functions {
-            module: *self,
-            index: 0,
-        }
-    }
-
-    #[inline]
-    pub fn name(&self) -> GcRef<'a, Str> {
-        GcRef::map(self, |this| &this.name)
-    }
-}
-
-pub(crate) struct Functions<'a> {
-    module: GcRef<'a, ModuleProto>,
-    index: usize,
-}
-
-impl<'a> Iterator for Functions<'a> {
-    type Item = GcRef<'a, Function>;
-
-    fn next(&mut self) -> Option<Self::Item> {
-        GcRef::map_opt(&self.module, |module| {
-            match module.functions.get(self.index) {
-                Some(function) => {
-                    self.index += 1;
-                    Some(function)
-                }
-                None => None,
-            }
-        })
-    }
-}
-
-impl<'a> GcRefMut<'a, ModuleProto> {}
-
-unsafe impl Trace for ModuleProto {
-    vtable!(ModuleProto);
-
-    unsafe fn trace(&self, tracer: &crate::vm::gc::Tracer) {
-        tracer.visit(self.name);
-
-        for function in self.functions.iter().copied() {
-            tracer.visit(function);
-        }
-
-        for v in self.module_vars.iter().copied() {
-            tracer.visit_value(v);
-        }
-    }
-}
-
-impl<'a> std::fmt::Debug for GcRef<'a, ModuleProto> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("ModuleProto")
-            .field("name", &self.name())
-            .field("functions", &self.functions.len())
-            .field("module_vars", &self.module_vars.len())
-            .finish()
+    pub(crate) fn main(&self) -> Id<Function> {
+        self.functions[self.main.zx()]
     }
 }
 
 #[derive(Default)]
 pub(crate) struct ModuleRegistry {
-    modules: HashMap<String, GcPtr<ModuleProto>, FxBuildHasher>,
-    native_modules: HashMap<String, GcPtr<NativeModuleProto>>,
+    modules: HashMap<String, Id<ModuleProto>, FxBuildHasher>,
+    native_modules: HashMap<String, Id<NativeModuleProto>, FxBuildHasher>,
 }
 
 impl ModuleRegistry {
@@ -114,248 +44,145 @@ impl ModuleRegistry {
         Self::default()
     }
 
-    pub(crate) fn add(&mut self, heap: &mut Heap, module: &Module) -> GcPtr<ModuleProto> {
+    pub(crate) fn add(&mut self, heap: &mut Heap, module: &Module) -> Id<ModuleProto> {
         let name = module.name().to_owned();
-
-        let_root!(in heap; m);
-        let m = canonicalize(heap, m, module);
-        self.modules.insert(name, m.as_ptr());
-        m.as_ptr()
+        let id = canonicalize(heap, module);
+        self.modules.insert(name, id);
+        id
     }
 
     pub(crate) fn add_native(&mut self, heap: &mut Heap, module: &NativeModule) {
         let name = module.name().to_owned();
+        let name_id = Str::alloc(heap, name.as_str());
 
-        let_root!(in heap; m);
-        let m = unsafe {
-            let_root!(in heap; name_root);
-            let name = Str::new(heap, name_root, name.as_str());
+        let mut functions = Vec::with_capacity(module.num_functions());
+        let mut functions_by_name = HashMap::default();
 
-            let (functions, functions_by_name) = {
-                let mut functions = Box::new_uninit_slice(module.num_functions());
-                let mut functions_by_name: HashMap<String, usize, _> = Default::default();
-
-                for (i, ((func_name, orig_func), func_slot)) in
-                    module.functions().zip(functions.iter_mut()).enumerate()
-                {
-                    // TODO: improve root in loop ergonomics
-                    let_root!(in heap; func_name_root);
-                    let func_name = Str::new(heap, func_name_root, func_name);
-
-                    let_root!(in heap; func_root);
-                    let func = HostFunction::new(
-                        heap,
-                        func_root,
-                        &func_name,
-                        orig_func.arity(),
-                        orig_func.callback().clone(),
-                    );
-
-                    func_slot.write(func.as_ptr());
-                    functions_by_name.insert(orig_func.name().to_owned(), i);
-                }
-
-                (functions.assume_init(), functions_by_name)
-            };
-
-            m.init_raw(heap.alloc_no_gc(|ptr| {
-                (*ptr).write(NativeModuleProto {
-                    name: name.as_ptr(),
-                    functions,
-                    functions_by_name,
-                });
-            }))
-        };
-        self.native_modules.insert(name, m.as_ptr());
-    }
-
-    pub(crate) unsafe fn get(&self, spec: GcPtr<Str>) -> Option<GcPtr<NativeModuleProto>> {
-        // TODO: string interning
-        self.native_modules.get(spec.as_ref().as_str()).copied()
-    }
-
-    pub(crate) fn trace(&self, tracer: &Tracer) {
-        for m in self.modules.values() {
-            tracer.visit(*m);
+        for (index, (func_name, orig_func)) in module.functions().enumerate() {
+            let func_name_id = Str::alloc(heap, func_name);
+            let func_id = HostFunction::alloc(
+                heap,
+                func_name_id,
+                orig_func.arity(),
+                orig_func.callback().clone(),
+            );
+            functions.push(func_id);
+            functions_by_name.insert(orig_func.name().to_owned(), index);
         }
 
-        for m in self.native_modules.values() {
-            tracer.visit(*m)
+        let proto_id = heap.alloc(NativeModuleProto {
+            name: name_id,
+            functions: functions.into_boxed_slice(),
+            functions_by_name,
+        });
+        self.native_modules.insert(name, proto_id);
+    }
+
+    pub(crate) fn get(&self, heap: &Heap, spec: Id<Str>) -> Option<Id<NativeModuleProto>> {
+        // TODO: string interning
+        self.native_modules.get(heap.get(spec).as_str()).copied()
+    }
+
+    pub(crate) fn trace(&self, queue: &mut MarkQueue<'_>) {
+        for &module_id in self.modules.values() {
+            queue.mark_id(module_id);
+        }
+        for &native_id in self.native_modules.values() {
+            queue.mark_id(native_id);
         }
     }
 }
 
-#[derive(Clone, Copy)]
-#[repr(transparent)]
-pub(crate) struct ModuleId(u32);
-
 pub struct ImportProto {
-    spec: GcPtr<Str>,
-    bindings: ImportBindings,
+    pub(crate) spec: Id<Str>,
+    pub(crate) bindings: ImportBindings,
 }
 
 impl ImportProto {
-    pub(crate) fn alloc(heap: &Heap, spec: GcPtr<Str>, bindings: ImportBindings) -> GcPtr<Self> {
-        heap.alloc_no_gc(|ptr| unsafe {
-            (*ptr).write(Self { spec, bindings });
-        })
+    pub(crate) fn alloc(heap: &mut Heap, spec: Id<Str>, bindings: ImportBindings) -> Id<Self> {
+        heap.alloc(Self { spec, bindings })
     }
 }
 
 pub enum ImportBindings {
     Bare(ImportBinding),
-    Named(Box<[(GcPtr<Str>, ImportBinding)]>),
+    Named(Box<[(Id<Str>, ImportBinding)]>),
 }
 
-impl<'a> GcRef<'a, ImportProto> {
-    pub fn spec(&self) -> GcRef<'a, Str> {
-        GcRef::map(self, |this| &this.spec)
-    }
-
-    pub fn bindings(&self) -> &ImportBindings {
-        &self.bindings
-    }
-}
-
-unsafe impl Trace for ImportProto {
-    vtable!(ImportProto);
-
-    unsafe fn trace(&self, tracer: &crate::vm::gc::Tracer) {
-        tracer.visit(self.spec);
-
-        match &self.bindings {
-            ImportBindings::Bare(reg) => {}
-            ImportBindings::Named(items) => {
-                for (key, _) in items {
-                    tracer.visit(*key);
-                }
-            }
-        }
-    }
-}
-
-impl std::fmt::Debug for GcRef<'_, ImportProto> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("ImportProto")
-            .field("spec", &self.spec())
-            .finish_non_exhaustive()
-    }
-}
-
-fn canonicalize<'a>(
-    heap: &mut Heap,
-    root: GcUninitRoot<'a>,
-    info: &Module,
-) -> GcRoot<'a, ModuleProto> {
-    let_root!(in heap; name);
-    let name = Str::new(heap, name, info.name());
-
+fn canonicalize(heap: &mut Heap, info: &Module) -> Id<ModuleProto> {
+    let name = Str::alloc(heap, info.name());
     let module_vars = vec![ValueRaw::Nil; info.module_vars()].into_boxed_slice();
     let main = info.main();
-    let module = unsafe {
-        root.init_raw(heap.alloc_no_gc(|ptr| {
-            (*ptr).write(ModuleProto {
-                name: name.as_ptr(),
-                main,
-                functions: Box::new([]),
-                module_vars,
-            });
-        }))
-    };
 
-    let mut functions = Vec::new();
-    functions.reserve_exact(info.functions().len());
-    for info in info.functions() {
-        let_root!(in heap; function);
-        let function = canonicalize_function(heap, function, info, &module);
-        functions.push(function.as_ptr());
+    let module_id = heap.alloc(ModuleProto {
+        name,
+        main,
+        functions: Box::new([]),
+        module_vars,
+    });
+
+    let mut functions = Vec::with_capacity(info.functions().len());
+    for func_info in info.functions() {
+        functions.push(canonicalize_function(heap, func_info, module_id));
     }
-    for i in 0..functions.len() {
-        let literals = canonicalize_literals(heap, &functions, info.functions()[i].literals());
-        unsafe {
-            functions[i].as_mut().literals = literals;
-        }
+    for (index, func_info) in info.functions().iter().enumerate() {
+        let literals = canonicalize_literals(heap, &functions, func_info.literals());
+        heap.get_mut(functions[index]).literals = literals;
     }
-    let functions = functions.into_boxed_slice();
 
-    module.as_mut(heap).functions = functions;
-
-    module
+    heap.get_mut(module_id).functions = functions.into_boxed_slice();
+    module_id
 }
 
-fn canonicalize_function<'a>(
+fn canonicalize_function(
     heap: &mut Heap,
-    root: GcUninitRoot<'a>,
     function: &FuncInfo,
-    module: &GcRoot<'a, ModuleProto>,
-) -> GcRoot<'a, Function> {
-    let_root!(in heap; name);
-    let name = Str::new(heap, name, function.name());
-
-    let name = name.as_ptr();
-    let nparams = function.arity();
-    let nstack = function.stack_size();
-    let code = function.code().into();
-    let literals = Box::new([]);
-    let module = module.as_ptr();
-    let dbg = function.dbg().cloned();
-
-    unsafe {
-        root.init_raw(heap.alloc_no_gc(|ptr| {
-            (*ptr).write(Function {
-                name,
-                nparams,
-                nstack,
-                code,
-                literals,
-                module,
-                dbg,
-            });
-        }))
-    }
+    module: Id<ModuleProto>,
+) -> Id<Function> {
+    let name = Str::alloc(heap, function.name());
+    heap.alloc(Function {
+        name,
+        nparams: function.arity(),
+        nstack: function.stack_size(),
+        code: function.code().into(),
+        literals: Box::new([]),
+        module,
+        dbg: function.dbg().cloned(),
+    })
 }
 
 fn canonicalize_literals(
     heap: &mut Heap,
-    functions: &[GcPtr<Function>],
+    functions: &[Id<Function>],
     literals: &[Literal],
 ) -> Box<[ValueRaw]> {
-    let mut out = Vec::new();
-    out.reserve_exact(literals.len());
+    let mut out = Vec::with_capacity(literals.len());
     for literal in literals {
         let value = match literal {
             Literal::Nil => ValueRaw::Nil,
-            Literal::Bool(v) => ValueRaw::Bool(*v),
-            Literal::Int(v) => ValueRaw::Int(*v),
-            Literal::Float(v) => ValueRaw::Float(*v),
-            Literal::String(v) => ValueRaw::Object(Str::alloc(heap, v.as_str()).as_any()),
-            Literal::ClosureInfo(v) => ValueRaw::Object(
-                ClosureProto::alloc(heap, functions[v.func.zx()], &v.upvalues).as_any(),
-            ),
-            Literal::ImportInfo(v) => match v {
+            Literal::Bool(val) => ValueRaw::Bool(*val),
+            Literal::Int(val) => ValueRaw::Int(*val),
+            Literal::Float(val) => ValueRaw::Float(*val),
+            Literal::String(val) => ValueRaw::Str(Str::alloc(heap, val.as_str())),
+            Literal::ClosureInfo(info) => ValueRaw::ClosureProto(ClosureProto::alloc(
+                heap,
+                functions[info.func.zx()],
+                &info.upvalues,
+            )),
+            Literal::ImportInfo(info) => match info {
                 crate::module::ImportInfo::Bare { spec, dst } => {
-                    let_root!(in heap; spec_root);
-                    let spec = Str::new(heap, spec_root, spec);
+                    let spec_id = Str::alloc(heap, spec);
                     let bindings = ImportBindings::Bare(*dst);
-                    ValueRaw::Object(ImportProto::alloc(heap, spec.as_ptr(), bindings).as_any())
+                    ValueRaw::ImportProto(ImportProto::alloc(heap, spec_id, bindings))
                 }
                 crate::module::ImportInfo::Named { spec, bindings } => {
-                    let_root!(in heap; spec_root);
-                    let spec = Str::new(heap, spec_root, spec);
-
-                    let bindings = ImportBindings::Named(
-                        bindings
-                            .iter()
-                            .map(|(key, dst)| {
-                                // TODO: root in loop ergonomics
-                                let_root!(in heap; key_root);
-                                let key = Str::new(heap, key_root, key);
-
-                                (key.as_ptr(), *dst)
-                            })
-                            .collect(),
-                    );
-                    ValueRaw::Object(ImportProto::alloc(heap, spec.as_ptr(), bindings).as_any())
+                    let spec_id = Str::alloc(heap, spec);
+                    let items: Vec<_> = bindings
+                        .iter()
+                        .map(|(key, dst)| (Str::alloc(heap, key), *dst))
+                        .collect();
+                    let bindings = ImportBindings::Named(items.into_boxed_slice());
+                    ValueRaw::ImportProto(ImportProto::alloc(heap, spec_id, bindings))
                 }
             },
         };

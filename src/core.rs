@@ -5,10 +5,9 @@ use rustc_hash::FxBuildHasher;
 
 use crate::{
     codegen::opcodes::HostId,
-    gc::Tracer,
     value::host_function::HostFunctionCallbackRaw,
     vm::{
-        gc::{GcPtr, Heap},
+        gc::{Heap, Id, MarkQueue},
         value::{host_function::HostFunction, string::Str},
     },
 };
@@ -30,7 +29,6 @@ macro_rules! _optional_name {
 
 macro_rules! functions {
     ($($module:ident :: $name:ident $(as $_as:literal)?),* $(,)?) => {{
-
         static FUNCTIONS: LazyLock<Box<[CoreFunction]>> = LazyLock::new(|| {
             [$(
                 CoreFunction {
@@ -38,18 +36,13 @@ macro_rules! functions {
                     arity: $crate::module::native::arity_of(&$crate::core::$module::$name),
                     f: {
                         fn $name(
-                            mut cx: $crate::value::host_function::Context<'_>,
+                            cx: &mut $crate::value::host_function::Context<'_>,
                         ) -> $crate::error::Result<$crate::value::ValueRaw, ()> {
-                            let f = $module::$name;
-                            let result = unsafe {
-                                let cx = cx.__unsafe_clone();
-                                $crate::module::native::NativeFunctionCallback::call(&f, cx)
-                            };
-
-                            match result {
+                            let func = $module::$name;
+                            match $crate::module::native::NativeFunctionCallback::call(&func, cx) {
                                 Ok(value) => Ok(value),
                                 Err(err) => {
-                                    unsafe { cx.__write_error(err); }
+                                    cx.__write_error(err);
                                     Err(())
                                 }
                             }
@@ -104,12 +97,12 @@ impl CoreLib {
     }
 
     pub fn entry(&self, id: HostId) -> &'static CoreFunction {
-        unsafe { self.functions.get_unchecked(id.zx()) }
+        &self.functions[id.zx()]
     }
 
     #[inline]
     pub fn callback_for(&self, id: HostId) -> HostFunctionCallbackRaw {
-        unsafe { self.functions.get_unchecked(id.zx()).f }
+        self.functions[id.zx()].f
     }
 }
 
@@ -120,11 +113,11 @@ pub struct CoreFunction {
 }
 
 pub(crate) struct RuntimeCoreLib {
-    pub functions: Box<[GcPtr<HostFunction>]>,
+    pub functions: Box<[Id<HostFunction>]>,
 }
 
 impl RuntimeCoreLib {
-    pub(crate) fn init(heap: &Heap) -> Self {
+    pub(crate) fn init(heap: &mut Heap) -> Self {
         #[cfg(debug_assertions)]
         if option_env!("NO_CORE").is_some() {
             return Self {
@@ -138,7 +131,6 @@ impl RuntimeCoreLib {
             .map(|function| {
                 // TODO: string interning
                 let name = Str::alloc(heap, function.name);
-
                 HostFunction::alloc(heap, name, function.arity, Rc::new(function.f))
             })
             .collect();
@@ -146,9 +138,9 @@ impl RuntimeCoreLib {
         Self { functions }
     }
 
-    pub(crate) fn trace(&self, tracer: &Tracer) {
-        for f in &self.functions {
-            tracer.visit(*f);
+    pub(crate) fn trace(&self, queue: &mut MarkQueue<'_>) {
+        for &func_id in &self.functions {
+            queue.mark_id(func_id);
         }
     }
 }
