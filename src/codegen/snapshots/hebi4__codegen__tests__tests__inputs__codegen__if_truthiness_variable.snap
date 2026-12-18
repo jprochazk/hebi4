@@ -37,4 +37,5 @@ OK
   12  jmp 3   ; to 15
   13  lsmi r0, 3
   14  ret
-  15  ret
+  15  lnil r0
+  16  ret

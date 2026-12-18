@@ -24,13 +24,11 @@ OK
     x = r1
     result = r2
   .code
-   0  lsmi r1, 1
-   1  lsmi r2, 0
-   2  istrue r1
-   3  jmp 4   ; to 7
-   4  lsmi r2, 10
-   5  lnil r3
-   6  jmp 3   ; to 9
-   7  lsmi r2, 20
-   8  lnil r3
-   9  retv r2
+  0  lsmi r1, 1
+  1  lsmi r2, 0
+  2  istrue r1
+  3  jmp 3   ; to 6
+  4  lsmi r2, 10
+  5  jmp 2   ; to 7
+  6  lsmi r2, 20
+  7  retv r2

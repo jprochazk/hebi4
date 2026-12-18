@@ -29,33 +29,26 @@ OK
    1  lsmi r2, 2
    2  lsmi r3, 0
    3  islt r1, r2
-   4  jmp 5   ; to 9
+   4  jmp 4   ; to 8
    5  islt r1, r2
-   6  jmp 3   ; to 9
+   6  jmp 2   ; to 8
    7  add r3, r3, 1
-   8  lnil r4
-   9  islt r1, r2
-  10  jmp 3   ; to 13
-  11  isge r1, r2
-  12  jmp 3   ; to 15
-  13  lnil r4
-  14  jmp 3   ; to 17
-  15  add r3, r3, 1
-  16  lnil r4
-  17  isge r1, r2
-  18  jmp 3   ; to 21
-  19  islt r1, r2
-  20  jmp 4   ; to 24
-  21  add r3, r3, 1
-  22  lnil r4
+   8  islt r1, r2
+   9  jmp 3   ; to 12
+  10  isge r1, r2
+  11  jmp 2   ; to 13
+  12  jmp 2   ; to 14
+  13  add r3, r3, 1
+  14  isge r1, r2
+  15  jmp 3   ; to 18
+  16  islt r1, r2
+  17  jmp 3   ; to 20
+  18  add r3, r3, 1
+  19  jmp 1   ; to 20
+  20  isge r1, r2
+  21  jmp 4   ; to 25
+  22  isge r1, r2
   23  jmp 2   ; to 25
-  24  lnil r4
-  25  isge r1, r2
-  26  jmp 5   ; to 31
-  27  isge r1, r2
-  28  jmp 3   ; to 31
-  29  lnil r4
-  30  jmp 3   ; to 33
-  31  add r3, r3, 1
-  32  lnil r4
-  33  retv r3
+  24  jmp 2   ; to 26
+  25  add r3, r3, 1
+  26  retv r3

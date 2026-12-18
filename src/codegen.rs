@@ -2188,7 +2188,18 @@ fn emit_stmt_func<'a>(m: &mut State<'a>, func: Node<ast::FuncDecl>) -> Result<()
 
 fn emit_stmt_expr<'a>(m: &mut State<'a>, node: Node<ast::StmtExpr>) -> Result<()> {
     m.begin_scope();
-    let _ = eval_expr(m, node.inner(m.ast))?;
+    let expr = node.inner(m.ast);
+    match expr.kind(m.ast) {
+        ast::ExprKind::IfSimple(node) => {
+            let _ = emit_if(m, If::Simple(node), None, false)?;
+        }
+        ast::ExprKind::IfMulti(node) => {
+            let _ = emit_if(m, If::Multi(node), None, false)?;
+        }
+        _ => {
+            let _ = eval_expr(m, expr)?;
+        }
+    }
     m.end_scope();
 
     Ok(())
@@ -2382,6 +2393,15 @@ enum If {
 }
 
 fn eval_expr_if<'a>(m: &mut State<'a>, node: If, dst: Option<Reg>) -> Result<Value<'a>> {
+    emit_if(m, node, dst, true)
+}
+
+fn emit_if<'a>(
+    m: &mut State<'a>,
+    node: If,
+    dst: Option<Reg>,
+    emit_value: bool,
+) -> Result<Value<'a>> {
     let span = match node {
         If::Simple(node) => node.span(m.ast),
         If::Multi(node) => node.span(m.ast),
@@ -2389,6 +2409,18 @@ fn eval_expr_if<'a>(m: &mut State<'a>, node: If, dst: Option<Reg>) -> Result<Val
     let out = maybe_reuse_reg(m, span, dst)?;
 
     let mut exit = ForwardLabel::new(m.buf);
+
+    let emit_body = |m: &mut State<'a>, body: NodeList<Stmt>| -> Result<()> {
+        m.begin_scope();
+        if emit_value {
+            let value = eval_block(m, body, Some(out))?;
+            value_force_reg(m, value, out)?;
+        } else {
+            emit_stmt_list(m, body)?;
+        }
+        m.end_scope();
+        Ok(())
+    };
 
     match node {
         // if <cond> do <body> else <tail>
@@ -2405,25 +2437,23 @@ fn eval_expr_if<'a>(m: &mut State<'a>, node: If, dst: Option<Reg>) -> Result<Val
 
             targets.body.bind(f!(m))?;
 
-            m.begin_scope();
-            let value = eval_block(m, node.body(m.ast), Some(out))?;
-            value_force_reg(m, value, out)?;
-            m.end_scope();
+            emit_body(m, node.body(m.ast))?;
 
             let tail = node.tail(m.ast);
-            // if `tail` exists and we execute `body`, we should skip `tail`.
-            if tail.is_some() {
+            // if `tail` exists (or we need to emit `nil` on the false path), skip it after `body`.
+            if tail.is_some() || emit_value {
                 emit_forward_jmp(m, span, &mut exit);
             }
 
             targets.next.bind(f!(m))?;
 
             if let Some(tail) = tail {
-                let value = eval_expr_block(m, tail, Some(out))?;
-                value_force_reg(m, value, out)?;
+                emit_body(m, tail.body(m.ast))?;
+            } else if emit_value {
+                m.emit(asm::lnil(out), span);
             }
 
-            if tail.is_some() {
+            if tail.is_some() || emit_value {
                 exit.bind(f!(m))?;
             }
         }
@@ -2443,12 +2473,9 @@ fn eval_expr_if<'a>(m: &mut State<'a>, node: If, dst: Option<Reg>) -> Result<Val
 
                 targets.body.bind(f!(m))?;
 
-                m.begin_scope();
-                let value = eval_block(m, branch.body(m.ast), Some(out))?;
-                value_force_reg(m, value, out)?;
-                m.end_scope();
+                emit_body(m, branch.body(m.ast))?;
 
-                let has_next = branches.peek().is_some() || tail.is_some();
+                let has_next = branches.peek().is_some() || tail.is_some() || emit_value;
                 if has_next {
                     emit_forward_jmp(m, span, &mut exit);
                 }
@@ -2457,8 +2484,9 @@ fn eval_expr_if<'a>(m: &mut State<'a>, node: If, dst: Option<Reg>) -> Result<Val
             }
 
             if let Some(tail) = tail {
-                let value = eval_expr_block(m, tail, Some(out))?;
-                value_force_reg(m, value, out)?;
+                emit_body(m, tail.body(m.ast))?;
+            } else if emit_value {
+                m.emit(asm::lnil(out), span);
             }
 
             exit.bind(f!(m))?;
@@ -2798,10 +2826,42 @@ fn eval_expr_set_var<'a>(
     let base_name_span = base_name.span(m.ast);
 
     // variable must exist at this point
-    let id = match m
+    let symbol = m
         .resolve(base_name.get(m.ast), base_name_span)?
-        .ok_or_else(|| error_span("could not resolve name", base_name_span))?
-    {
+        .ok_or_else(|| error_span("could not resolve name", base_name_span))?;
+
+    if set.op(m.ast) == ast::AssignOp::None {
+        match symbol {
+            Symbol::Local { mutability, .. } if mutability != Mutable => {
+                return error_span("cannot assign to immutable binding", span).into();
+            }
+            Symbol::Local { reg, .. } => {
+                let value = eval_expr_reuse(m, set.value(m.ast), reg)?;
+                value_force_reg(m, value, reg)?;
+            }
+            Symbol::Upvalue { idx, .. } => {
+                let value = eval_expr(m, set.value(m.ast))?;
+                let src = value_to_reg(m, value)?;
+                m.emit(asm::suv(idx, src), span);
+                free_reg(m, src);
+            }
+            Symbol::ModuleVar { idx, .. } => {
+                let value = eval_expr(m, set.value(m.ast))?;
+                let src = value_to_reg(m, value)?;
+                m.emit(asm::smvar(idx, src), span);
+                free_reg(m, src);
+            }
+            Symbol::Function { .. } => {
+                return error_span("cannot assign to function", span).into();
+            }
+            Symbol::HostFunction { .. } => {
+                return error_span("cannot assign to host function", span).into();
+            }
+        }
+        return Ok(Value::nil(span));
+    }
+
+    let id = match symbol {
         // when adding other symbols, remember to error out here,
         // only local variables may be assigned to
         Symbol::Local { mutability, .. } if mutability != Mutable => {
@@ -2818,22 +2878,7 @@ fn eval_expr_set_var<'a>(
 
     // lhs is always a register, so we only evaluate rhs, and emit either `vv` or `vn`.
     let (vv, vn): (fn(Reg, Reg, Reg) -> Insn, fn(Reg, Reg, Lit8) -> Insn) = match set.op(m.ast) {
-        ast::AssignOp::None => {
-            // emit the value, then optionally store it in upvalue/module var
-            let value = eval_expr_reuse(m, set.value(m.ast), id.dst())?;
-            match id {
-                Id::Reg(reg) => {
-                    value_force_reg(m, value, reg)?;
-                }
-                Id::Uv(reg, uv) => {
-                    m.emit(asm::suv(uv, reg), span);
-                }
-                Id::Mvar(reg, mvar) => {
-                    m.emit(asm::smvar(mvar, reg), span);
-                }
-            }
-            return Ok(Value::nil(span));
-        }
+        ast::AssignOp::None => unreachable!(),
         ast::AssignOp::Add => (asm::addvv, asm::addvn),
         ast::AssignOp::Sub => (asm::subvv, asm::subvn),
         ast::AssignOp::Mul => (asm::mulvv, asm::mulvn),

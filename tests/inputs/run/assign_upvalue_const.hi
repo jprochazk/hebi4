@@ -1,6 +1,6 @@
 let x = 1
-let set = fn() {
+let set_and_get = fn() {
   x = 42
+  x
 }
-set()
-x
+set_and_get()
