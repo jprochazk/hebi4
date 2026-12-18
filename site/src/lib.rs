@@ -68,11 +68,11 @@ pub fn parse(code: &str) -> ParseResult {
     match hebi4::parse(code) {
         Ok(ast) => {
             let mut output = String::new();
-            for (i, node) in ast.root().body().into_iter().enumerate() {
+            for (i, node) in ast.root().body(&ast).into_iter().enumerate() {
                 if i > 0 {
                     output.push_str("\n\n");
                 }
-                output.push_str(&format!("{:#?}", node));
+                output.push_str(&format!("{:#?}", node.debug(&ast)));
             }
 
             if output.is_empty() {

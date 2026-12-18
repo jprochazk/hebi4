@@ -559,7 +559,6 @@ fn emit_nodes(nodes: Nodes<'_>) -> String {
     let node_parts = emit_node_parts(&nodes);
     let pack_impls = emit_pack_impls(&nodes);
     let field_getters = emit_field_getters(&nodes);
-    let span_getters = emit_span_getters(&nodes);
     let debug_impls = emit_debug_impls(&nodes);
 
     let tokens = quote! {
@@ -570,7 +569,6 @@ fn emit_nodes(nodes: Nodes<'_>) -> String {
         #node_parts
         #pack_impls
         #field_getters
-        #span_getters
         #debug_impls
     };
 
@@ -620,11 +618,11 @@ fn emit_prelude() -> TokenStream {
         use std::marker::PhantomData;
 
         use super::{
-            AssignOp, Ast, DebugIter, FloatId, FromU56, IdentId, InfixOp, IntId, IntoU56,
-            Node, NodeCastError, NodeList, Opt, Pack, Packed, PackedNode, PrefixOp, RangeKind,
-            StrId, ValueNode, u24, u56,
+            AssignOp, Ast, DebugInlineWrapper, DebugList, DebugNode, DebugOpt, FloatId, FromU56,
+            IdentId, InfixOp, IntId, IntoU56, Node, NodeCastError, NodeList, Opt, Pack, Packed,
+            PackedNode, PrefixOp, RangeKind, StrId, u24, u56,
         };
-        use crate::span::{Span, Spanned};
+        use crate::span::Spanned;
     }
 }
 
@@ -663,41 +661,41 @@ fn emit_nodekind_enum(nodes: &Nodes<'_>) -> TokenStream {
 
 fn emit_category_kind_enums(nodes: &Nodes<'_>) -> TokenStream {
     // note: intentionally leaving out `data`
-    let categories = [("stmt", &nodes.stmts), ("expr", &nodes.exprs)].map(|(category_name, members)| {
-        let category_ident = pascal_ident(category_name);
-        let kind_enum = format_ident!("{category_ident}Kind");
+    let categories = [("stmt", &nodes.stmts), ("expr", &nodes.exprs)].map(
+        |(category_name, members)| {
+            let category_ident = pascal_ident(category_name);
+            let kind_enum = format_ident!("{category_ident}Kind");
 
-        let variants = members.iter().map(|&id| {
-            let name = pascal_ident(nodes.flat[id.0].name);
-            quote! { #name(Node<'a, #name>) = NodeKind::#name as u8 }
-        });
-        let arms = members.iter().map(|&id| {
-            let name = pascal_ident(nodes.flat[id.0].name);
+            let variants = members.iter().map(|&id| {
+                let name = pascal_ident(nodes.flat[id.0].name);
+                quote! { #name(Node<#name>) = NodeKind::#name as u8 }
+            });
+            let arms = members.iter().map(|&id| {
+                let name = pascal_ident(nodes.flat[id.0].name);
+                quote! {
+                    NodeKind::#name => #kind_enum::#name(Node::new(self.index() as u32))
+                }
+            });
+
             quote! {
-                NodeKind::#name => #kind_enum::#name(Node {
-                    ast: self.ast,
-                    node: #name::from_packed(self.node.0),
-                })
-            }
-        });
+                #[derive(Clone, Copy)]
+                #[repr(u8)]
+                pub enum #kind_enum {
+                    #(#variants,)*
+                }
 
-        quote! {
-            #[repr(u8)]
-            pub enum #kind_enum<'a> {
-                #(#variants,)*
-            }
-
-            impl<'a> Node<'a, #category_ident> {
-                #[inline]
-                pub fn kind(&self) -> #kind_enum<'a> {
-                    match self.node.0.kind() {
-                        #(#arms,)*
-                        other => unreachable!("invalid {} kind: {other:?}", stringify!(#category_ident)),
+                impl Node<#category_ident> {
+                    #[inline]
+                    pub fn kind(self, ast: &Ast) -> #kind_enum {
+                        match self.packed(ast).kind() {
+                            #(#arms,)*
+                            other => unreachable!("invalid {} kind: {other:?}", stringify!(#category_ident)),
+                        }
                     }
                 }
             }
-        }
-    });
+        },
+    );
 
     quote! { #(#categories)* }
 }
@@ -993,6 +991,32 @@ fn emit_pack_impls(nodes: &Nodes<'_>) -> TokenStream {
     quote! { #(#impls)* }
 }
 
+fn emit_field_getter(field: &Field<'_>, offset: usize) -> TokenStream {
+    let fname = ident(field.name);
+    let base_ty = type_path(field.ty, false);
+    let offset = Literal::u32_unsuffixed(offset as u32);
+    if field.opt {
+        quote! {
+            #[inline(always)]
+            pub fn #fname(self, ast: &Ast) -> Option<Node<#base_ty>> {
+                let index = self.packed(ast).index() as u32 + #offset;
+                if ast.nodes[index as usize].kind() == NodeKind::None {
+                    None
+                } else {
+                    Some(Node::new(index))
+                }
+            }
+        }
+    } else {
+        quote! {
+            #[inline(always)]
+            pub fn #fname(self, ast: &Ast) -> Node<#base_ty> {
+                Node::new(self.packed(ast).index() as u32 + #offset)
+            }
+        }
+    }
+}
+
 fn emit_field_getters(nodes: &Nodes<'_>) -> TokenStream {
     let impls = nodes.in_order().filter_map(|node| {
         if matches!(node.kind, NodeKind::Empty) {
@@ -1005,21 +1029,7 @@ fn emit_field_getters(nodes: &Nodes<'_>) -> TokenStream {
             NodeKind::Empty => {}
             NodeKind::FixedArity { fields, inline } => {
                 for (i, field) in fields.iter().enumerate() {
-                    let fname = ident(field.name);
-                    let fty = field.resolved_ty(false);
-                    let offset = Literal::usize_unsuffixed(i);
-                    methods.push(quote! {
-                        #[inline(always)]
-                        pub fn #fname(&self) -> Node<'a, #fty> {
-                            const OFFSET: usize = #offset;
-                            let index = self.node.0.index();
-                            let node = self.ast.nodes[index + OFFSET];
-                            Node {
-                                ast: self.ast,
-                                node: <#fty>::from_packed(node),
-                            }
-                        }
-                    });
+                    methods.push(emit_field_getter(field, i));
                 }
 
                 if let Some(inline) = inline {
@@ -1027,11 +1037,8 @@ fn emit_field_getters(nodes: &Nodes<'_>) -> TokenStream {
                     let ity = inline.resolved_ty(false);
                     methods.push(quote! {
                         #[inline(always)]
-                        pub fn #iname(&self) -> ValueNode<'a, #ity> {
-                            ValueNode {
-                                ast: self.ast,
-                                value: <#ity>::from_u24(self.node.0.u24()),
-                            }
+                        pub fn #iname(self, ast: &Ast) -> #ity {
+                            <#ity>::from_u24(self.packed(ast).u24())
                         }
                     });
                 }
@@ -1041,11 +1048,11 @@ fn emit_field_getters(nodes: &Nodes<'_>) -> TokenStream {
                 let tty = pascal_ident(tail.ty);
                 methods.push(quote! {
                     #[inline]
-                    pub fn #tname(&self) -> NodeList<'a, #tty> {
+                    pub fn #tname(self, ast: &Ast) -> NodeList<#tty> {
+                        let packed = self.packed(ast);
                         NodeList {
-                            ast: self.ast,
-                            first_node_index: self.node.0.index(),
-                            len: self.node.0.u24().get() as usize,
+                            start: packed.index() as u32,
+                            len: packed.u24().get(),
                             _type: PhantomData,
                         }
                     }
@@ -1053,34 +1060,19 @@ fn emit_field_getters(nodes: &Nodes<'_>) -> TokenStream {
             }
             NodeKind::MixedArity { fields, tail } => {
                 for (i, field) in fields.iter().enumerate() {
-                    let fname = ident(field.name);
-                    let fty = field.resolved_ty(false);
-                    let offset = Literal::usize_unsuffixed(i);
-                    methods.push(quote! {
-                        #[inline(always)]
-                        pub fn #fname(&self) -> Node<'a, #fty> {
-                            const OFFSET: usize = #offset;
-                            let index = self.node.0.index();
-                            let node = self.ast.nodes[index + OFFSET];
-                            Node {
-                                ast: self.ast,
-                                node: <#fty>::from_packed(node),
-                            }
-                        }
-                    });
+                    methods.push(emit_field_getter(field, i));
                 }
 
                 let tname = ident(tail.name);
                 let tty = pascal_ident(tail.ty);
-                let offset = Literal::usize_unsuffixed(fields.len());
+                let offset = Literal::u32_unsuffixed(fields.len() as u32);
                 methods.push(quote! {
                     #[inline]
-                    pub fn #tname(&self) -> NodeList<'a, #tty> {
-                        const OFFSET: usize = #offset;
+                    pub fn #tname(self, ast: &Ast) -> NodeList<#tty> {
+                        let packed = self.packed(ast);
                         NodeList {
-                            ast: self.ast,
-                            first_node_index: self.node.0.index() + OFFSET,
-                            len: self.node.0.u24().get() as usize,
+                            start: packed.index() as u32 + #offset,
+                            len: packed.u24().get(),
                             _type: PhantomData,
                         }
                     }
@@ -1091,90 +1083,15 @@ fn emit_field_getters(nodes: &Nodes<'_>) -> TokenStream {
                 let ity = inline.resolved_ty(false);
                 methods.push(quote! {
                     #[inline(always)]
-                    pub fn #iname(&self) -> ValueNode<'a, #ity> {
-                        ValueNode {
-                            ast: self.ast,
-                            value: <#ity>::from_u56(self.node.0.u56()),
-                        }
+                    pub fn #iname(self, ast: &Ast) -> #ity {
+                        <#ity>::from_u56(self.packed(ast).u56())
                     }
                 });
             }
         }
 
         Some(quote! {
-            impl<'a> Node<'a, #name> {
-                #(#methods)*
-            }
-        })
-    });
-
-    quote! { #(#impls)* }
-}
-
-fn emit_span_getters(nodes: &Nodes<'_>) -> TokenStream {
-    let impls = nodes.in_order().filter_map(|node| {
-        // these have no internal spans, so early-out
-        if matches!(node.kind, NodeKind::Empty | NodeKind::InlineValue { .. }) {
-            return None;
-        }
-
-        let name = pascal_ident(node.name);
-        let mut methods = Vec::new();
-
-        match &node.kind {
-            NodeKind::Empty | NodeKind::InlineValue { .. } => {}
-            NodeKind::FixedArity { fields, .. } => {
-                for (i, field) in fields.iter().enumerate() {
-                    let span_fn = format_ident!("{}_span", field.name.trim_end_matches('_'));
-                    let offset = Literal::usize_unsuffixed(i);
-                    methods.push(quote! {
-                        #[inline]
-                        pub fn #span_fn(&self) -> Span {
-                            let index = self.0.index();
-                            self.ast.spans[index + #offset]
-                        }
-                    });
-                }
-            }
-            NodeKind::VariableArity { tail } => {
-                let spans_fn = format_ident!("{}_spans", tail.name.trim_end_matches('_'));
-                methods.push(quote! {
-                    #[inline]
-                    pub fn #spans_fn(&self) -> &'a [Span] {
-                        let index = self.0.index();
-                        let length = self.0.u24().get() as usize;
-                        &self.ast.spans[index..index + length]
-                    }
-                });
-            }
-            NodeKind::MixedArity { fields, tail } => {
-                for (i, field) in fields.iter().enumerate() {
-                    let span_fn = format_ident!("{}_span", field.name.trim_end_matches('_'));
-                    let offset = Literal::usize_unsuffixed(i);
-                    methods.push(quote! {
-                        #[inline]
-                        pub fn #span_fn(&self) -> Span {
-                            let index = self.0.index();
-                            self.ast.spans[index + #offset]
-                        }
-                    });
-                }
-
-                let spans_fn = format_ident!("{}_spans", tail.name.trim_end_matches('_'));
-                let tail_start = Literal::usize_unsuffixed(fields.len());
-                methods.push(quote! {
-                    #[inline]
-                    pub fn #spans_fn(&self) -> &'a [Span] {
-                        let index = #tail_start + self.0.index();
-                        let tail_length = self.0.u24().get() as usize;
-                        &self.ast.spans[index..index + tail_length]
-                    }
-                });
-            }
-        }
-
-        Some(quote! {
-            impl<'a> Node<'a, #name> {
+            impl Node<#name> {
                 #(#methods)*
             }
         })
@@ -1190,12 +1107,12 @@ fn emit_debug_impls(nodes: &Nodes<'_>) -> TokenStream {
             let kind_enum = format_ident!("{category_pascal}Kind");
             let arms = members.iter().map(|&id| {
                 let name_pascal = pascal_ident(nodes.flat[id.0].name);
-                quote! { #kind_enum::#name_pascal(node) => std::fmt::Debug::fmt(&node, f) }
+                quote! { #kind_enum::#name_pascal(node) => node.fmt_node(ast, f) }
             });
             quote! {
-                impl<'a> std::fmt::Debug for Node<'a, #category_pascal> {
-                    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-                        match self.kind() {
+                impl DebugNode for Node<#category_pascal> {
+                    fn fmt_node(self, ast: &Ast, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                        match self.kind(ast) {
                             #(#arms,)*
                         }
                     }
@@ -1212,14 +1129,14 @@ fn emit_debug_impls(nodes: &Nodes<'_>) -> TokenStream {
             NodeKind::FixedArity { fields, inline } => {
                 let inline_field = inline.map(|inline| {
                     let iname = ident(inline.name);
-                    quote! { .field(&self.#iname()) }
+                    quote! { .field(&DebugInlineWrapper(ast, self.#iname(ast))) }
                 });
                 let fixed_fields = fields.iter().map(|field| {
                     let fname = ident(field.name);
                     if field.opt {
-                        quote! { .field(&self.#fname().as_option()) }
+                        quote! { .field(&DebugOpt(ast, self.#fname(ast))) }
                     } else {
-                        quote! { .field(&self.#fname()) }
+                        quote! { .field(&self.#fname(ast).debug(ast)) }
                     }
                 });
                 quote! {
@@ -1233,7 +1150,7 @@ fn emit_debug_impls(nodes: &Nodes<'_>) -> TokenStream {
                 let tname = ident(tail.name);
                 quote! {
                     f.debug_tuple(#name_str)
-                        .field(&DebugIter(self.#tname().iter()))
+                        .field(&DebugList(ast, self.#tname(ast)))
                         .finish()
                 }
             }
@@ -1241,16 +1158,16 @@ fn emit_debug_impls(nodes: &Nodes<'_>) -> TokenStream {
                 let fixed_fields = fields.iter().map(|field| {
                     let fname = ident(field.name);
                     if field.opt {
-                        quote! { .field(&self.#fname().as_option()) }
+                        quote! { .field(&DebugOpt(ast, self.#fname(ast))) }
                     } else {
-                        quote! { .field(&self.#fname()) }
+                        quote! { .field(&self.#fname(ast).debug(ast)) }
                     }
                 });
                 let tname = ident(tail.name);
                 quote! {
                     f.debug_tuple(#name_str)
                         #(#fixed_fields)*
-                        .field(&DebugIter(self.#tname().iter()))
+                        .field(&DebugList(ast, self.#tname(ast)))
                         .finish()
                 }
             }
@@ -1258,15 +1175,15 @@ fn emit_debug_impls(nodes: &Nodes<'_>) -> TokenStream {
                 let iname = ident(inline.name);
                 quote! {
                     f.debug_tuple(#name_str)
-                        .field(&self.#iname())
+                        .field(&DebugInlineWrapper(ast, self.#iname(ast)))
                         .finish()
                 }
             }
         };
 
         quote! {
-            impl<'a> std::fmt::Debug for Node<'a, #name_pascal> {
-                fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            impl DebugNode for Node<#name_pascal> {
+                fn fmt_node(self, ast: &Ast, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
                     #body
                 }
             }

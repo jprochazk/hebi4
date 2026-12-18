@@ -170,6 +170,7 @@ pub fn emit(name: Cow<'static, str>, ast: &Ast, options: EmitOptions) -> Result<
     let buf = &Bump::new();
     let mut m = State {
         options,
+        ast,
         buf,
         func_stack: vec![in buf],
         func_table: FunctionTable::new(buf),
@@ -188,9 +189,8 @@ pub fn emit(name: Cow<'static, str>, ast: &Ast, options: EmitOptions) -> Result<
         main,
         "@main".into(),
         Span::empty(),
-        NodeList::empty(ast),
-        &[],
-        ast.root().body(),
+        NodeList::empty(),
+        ast.root().body(ast),
     )?;
 
     m.func_table.define(main, f);
@@ -205,6 +205,7 @@ pub fn emit(name: Cow<'static, str>, ast: &Ast, options: EmitOptions) -> Result<
 
 struct State<'a> {
     options: EmitOptions,
+    ast: &'a Ast,
 
     buf: &'a Bump,
     func_stack: Vec<'a, FunctionState<'a>>,
@@ -1458,11 +1459,10 @@ fn emit_closure<'a>(
     id: FnId,
     name: Cow<'a, str>,
     span: Span,
-    params: NodeList<'a, Ident>,
-    param_spans: &'a [Span],
-    body: NodeList<'a, Stmt>,
+    params: NodeList<Ident>,
+    body: NodeList<Stmt>,
 ) -> Result<(FuncInfo, ClosureInfo)> {
-    let f = emit_func_inner(m, name, span, params, param_spans, body)?;
+    let f = emit_func_inner(m, name, span, params, body)?;
 
     let func = FuncInfo::new(
         f.name.into_owned(),
@@ -1486,11 +1486,10 @@ fn emit_func<'a>(
     id: FnId,
     name: Cow<'a, str>,
     span: Span,
-    params: NodeList<'a, Ident>,
-    param_spans: &'a [Span],
-    body: NodeList<'a, Stmt>,
+    params: NodeList<Ident>,
+    body: NodeList<Stmt>,
 ) -> Result<FuncInfo> {
-    let f = emit_func_inner(m, name, span, params, param_spans, body)?;
+    let f = emit_func_inner(m, name, span, params, body)?;
 
     Ok(FuncInfo::new(
         f.name.into_owned(),
@@ -1510,14 +1509,13 @@ fn emit_func_inner<'a>(
     m: &mut State<'a>,
     name: Cow<'a, str>,
     span: Span,
-    params: NodeList<'a, Ident>,
-    param_spans: &'a [Span],
-    body: NodeList<'a, Stmt>,
+    params: NodeList<Ident>,
+    body: NodeList<Stmt>,
 ) -> Result<FunctionState<'a>> {
     if params.len() > 100 {
         return error_span(
             "too many parameters, maximum is 100",
-            *param_spans.last().unwrap(),
+            params.last().unwrap().span(m.ast),
         )
         .into();
     }
@@ -1540,8 +1538,8 @@ fn emit_func_inner<'a>(
         // NOTE: don't free `ret_reg` as locals are placed above it,
         //       will be freed in `end_scope`.
         let r0 = fresh_var(m, span)?;
-        for (param, &span) in params.iter().zip(param_spans.iter()) {
-            let _ = m.declare_local(param.get(), span, Mutable)?;
+        for param in params {
+            let _ = m.declare_local(param.get(m.ast), param.span(m.ast), Mutable)?;
         }
 
         let ret = eval_block(m, body, Some(r0))?;
@@ -1706,12 +1704,8 @@ impl<'a> Value<'a> {
 
 const R0: Reg = unsafe { Reg::new_unchecked(0) };
 
-fn eval_block<'a>(
-    m: &mut State<'a>,
-    list: NodeList<'a, Stmt>,
-    dst: Option<Reg>,
-) -> Result<Value<'a>> {
-    let (stmt_list, tail) = match list.last().map(|node| node.kind()) {
+fn eval_block<'a>(m: &mut State<'a>, list: NodeList<Stmt>, dst: Option<Reg>) -> Result<Value<'a>> {
+    let (stmt_list, tail) = match list.last().map(|node| node.kind(m.ast)) {
         Some(ast::StmtKind::StmtExpr(tail)) => (list.slice(0..list.len() - 1), Some(tail)),
         _ => (list, None),
     };
@@ -1720,11 +1714,11 @@ fn eval_block<'a>(
 
     match tail {
         None => Ok(Value::nil(Span::empty())),
-        Some(tail) => eval_expr_maybe_reuse(m, tail.inner(), tail.inner_span(), dst),
+        Some(tail) => eval_expr_maybe_reuse(m, tail.inner(m.ast), dst),
     }
 }
 
-fn emit_stmt_list<'a>(m: &mut State<'a>, list: NodeList<'a, Stmt>) -> Result<()> {
+fn emit_stmt_list<'a>(m: &mut State<'a>, list: NodeList<Stmt>) -> Result<()> {
     if m.is_top_level() {
         // 1. Declare all functions and variables in the stmt list
         let mut undefined_functions = vec![in m.buf];
@@ -1767,25 +1761,29 @@ fn emit_stmt_list<'a>(m: &mut State<'a>, list: NodeList<'a, Stmt>) -> Result<()>
         }
 
         for stmt in list.iter().rev() {
-            match stmt.kind() {
+            match stmt.kind(m.ast) {
                 ast::StmtKind::FuncDecl(node) => {
+                    let name = node.name(m.ast);
                     try_insert_function!(
-                        node.name().get(),
+                        name.get(m.ast),
                         // NOTE: `params` is always less than `u8::MAX`
-                        node.params().len() as u8,
-                        node.name_span(),
+                        node.params(m.ast).len() as u8,
+                        name.span(m.ast),
                     )?;
                 }
                 ast::StmtKind::Var(node) => {
-                    try_insert_module_var!(node.name().get(), node.name_span())?
+                    let name = node.name(m.ast);
+                    try_insert_module_var!(name.get(m.ast), name.span(m.ast))?
                 }
                 ast::StmtKind::Import(node) => {
-                    for (node, span) in node.items().iter().zip(node.items_spans()) {
-                        try_insert_module_var!(node.name().get(), node.name_span())?;
+                    for item in node.items(m.ast) {
+                        let name = item.name(m.ast);
+                        try_insert_module_var!(name.get(m.ast), name.span(m.ast))?;
                     }
                 }
                 ast::StmtKind::ImportBare(node) => {
-                    try_insert_module_var!(node.binding().get(), node.binding_span())?;
+                    let binding = node.binding(m.ast);
+                    try_insert_module_var!(binding.get(m.ast), binding.span(m.ast))?;
                 }
                 _ => {
                     continue;
@@ -1810,82 +1808,85 @@ fn emit_stmt_list<'a>(m: &mut State<'a>, list: NodeList<'a, Stmt>) -> Result<()>
         // process them in the same order.
     }
 
-    for (i, stmt) in list.iter().enumerate() {
-        let span = list.get_span(i).unwrap();
-        emit_stmt(m, stmt, span)?;
+    for stmt in list {
+        emit_stmt(m, stmt)?;
     }
 
     Ok(())
 }
 
-fn emit_stmt<'a>(m: &mut State<'a>, stmt: Node<'a, Stmt>, span: Span) -> Result<()> {
+fn emit_stmt<'a>(m: &mut State<'a>, stmt: Node<Stmt>) -> Result<()> {
     #[cfg(debug_assertions)]
     if option_env!("PRINT_REGALLOC").is_some() {
-        eprintln!("== emit stmt {stmt:?}");
+        eprintln!("== emit stmt {:?}", stmt.debug(m.ast));
     }
 
-    match stmt.kind() {
+    match stmt.kind(m.ast) {
         ast::StmtKind::Var(node) => emit_stmt_var(m, node)?,
         ast::StmtKind::Loop(node) => emit_stmt_loop(m, node)?,
         ast::StmtKind::While(node) => emit_stmt_while(m, node)?,
         ast::StmtKind::ForIn(node) => emit_stmt_for(m, node)?,
         ast::StmtKind::FuncDecl(node) => emit_stmt_func(m, node)?,
-        ast::StmtKind::StmtExpr(node) => emit_stmt_expr(m, node, span)?,
-        ast::StmtKind::Import(node) => emit_stmt_import(m, Import::Named(node), span)?,
-        ast::StmtKind::ImportBare(node) => emit_stmt_import(m, Import::Bare(node), span)?,
+        ast::StmtKind::StmtExpr(node) => emit_stmt_expr(m, node)?,
+        ast::StmtKind::Import(node) => emit_stmt_import(m, Import::Named(node))?,
+        ast::StmtKind::ImportBare(node) => emit_stmt_import(m, Import::Bare(node))?,
     }
 
     #[cfg(debug_assertions)]
     if option_env!("PRINT_REGALLOC").is_some() {
-        eprintln!("== end stmt {stmt:?}");
+        eprintln!("== end stmt {:?}", stmt.debug(m.ast));
     }
 
     Ok(())
 }
 
-fn emit_stmt_var<'a>(m: &mut State<'a>, var: Node<'a, ast::Var>) -> Result<()> {
+fn emit_stmt_var<'a>(m: &mut State<'a>, var: Node<ast::Var>) -> Result<()> {
+    let name = var.name(m.ast);
+    let value_node = var.value(m.ast);
+
     if m.is_top_level() {
         // NOTE: `emit_stmt_list` already checks for invalid shadowing
         // fast path: module variable
 
-        let id = m.expect_module_var(var.name().get()).id;
-        let tmp = fresh_reg(m, var.value_span())?;
-        let value = eval_expr_reuse(m, var.value(), var.value_span(), tmp)?;
+        let id = m.expect_module_var(name.get(m.ast)).id;
+        let tmp = fresh_reg(m, value_node.span(m.ast))?;
+        let value = eval_expr_reuse(m, value_node, tmp)?;
         value_force_reg(m, value, tmp)?;
-        m.emit(asm::smvar(id, tmp), var.name_span());
+        m.emit(asm::smvar(id, tmp), name.span(m.ast));
         free_reg(m, tmp);
 
         return Ok(());
     }
 
-    let dst = match m.resolve_in_scope(var.name().get()) {
+    let dst = match m.resolve_in_scope(name.get(m.ast)) {
         Some(Symbol::Local { reg, .. }) => Some(reg),
         _ => None,
     };
 
     if let Some(dst) = dst {
         // variable shadowing, reuse `reg`
-        let value = eval_expr_reuse(m, var.value(), var.value_span(), dst)?;
+        let value = eval_expr_reuse(m, value_node, dst)?;
         value_force_reg(m, value, dst)?;
-        let _ = m.declare_local_in(var.name().get(), dst, var.name_span(), Mutable)?;
+        let _ = m.declare_local_in(name.get(m.ast), dst, name.span(m.ast), Mutable)?;
     } else {
         // fresh variable in some local scope
-        let tmp = fresh_var(m, var.value_span())?;
-        let value = eval_expr_reuse(m, var.value(), var.value_span(), tmp)?;
+        let tmp = fresh_var(m, value_node.span(m.ast))?;
+        let value = eval_expr_reuse(m, value_node, tmp)?;
         value_force_reg(m, value, tmp)?;
-        let _ = m.declare_local_in(var.name().get(), tmp, var.name_span(), Mutable)?;
+        let _ = m.declare_local_in(name.get(m.ast), tmp, name.span(m.ast), Mutable)?;
     }
 
     Ok(())
 }
 
-fn emit_stmt_loop<'a>(m: &mut State<'a>, loop_: Node<'a, ast::Loop>) -> Result<()> {
+fn emit_stmt_loop<'a>(m: &mut State<'a>, loop_: Node<ast::Loop>) -> Result<()> {
+    let body = loop_.body(m.ast);
     let prev_loop = m.begin_loop(BackwardLoopEntry);
     m.begin_scope();
-    emit_stmt_list(m, loop_.body())?;
+    emit_stmt_list(m, body)?;
     m.end_scope();
 
-    let span = loop_.body_spans().last().copied().unwrap_or_default();
+    let span = body.last().map(|node| node.span(m.ast)).unwrap_or_default();
     let label = match f!(&m)
         .loop_
         .as_ref()
@@ -1904,7 +1905,9 @@ fn emit_stmt_loop<'a>(m: &mut State<'a>, loop_: Node<'a, ast::Loop>) -> Result<(
     Ok(())
 }
 
-fn emit_stmt_while<'a>(m: &mut State<'a>, while_: Node<'a, ast::While>) -> Result<()> {
+fn emit_stmt_while<'a>(m: &mut State<'a>, while_: Node<ast::While>) -> Result<()> {
+    let cond = while_.cond(m.ast);
+    let cond_span = cond.span(m.ast);
     let prev_loop = m.begin_loop(BackwardLoopEntry);
 
     let mut loop_ = f!(m).loop_.take().expect("some loop");
@@ -1914,9 +1917,9 @@ fn emit_stmt_while<'a>(m: &mut State<'a>, while_: Node<'a, ast::While>) -> Resul
         body: ForwardLabel::new(m.buf),
     };
 
-    let tmp = fresh_reg(m, while_.cond_span())?;
-    emit_if_cond(m, while_.cond(), while_.cond_span(), tmp, &mut targets)?;
-    emit_forward_jmp(m, while_.cond_span(), &mut targets.next);
+    let tmp = fresh_reg(m, cond_span)?;
+    emit_if_cond(m, cond, tmp, &mut targets)?;
+    emit_forward_jmp(m, cond_span, &mut targets.next);
     free_reg(m, tmp);
 
     targets.body.bind(f!(m))?;
@@ -1925,7 +1928,7 @@ fn emit_stmt_while<'a>(m: &mut State<'a>, while_: Node<'a, ast::While>) -> Resul
     f!(m).loop_ = Some(loop_);
 
     m.begin_scope();
-    emit_stmt_list(m, while_.body())?;
+    emit_stmt_list(m, while_.body(m.ast))?;
     m.end_scope();
 
     let label = match f!(&m)
@@ -1939,15 +1942,15 @@ fn emit_stmt_while<'a>(m: &mut State<'a>, while_: Node<'a, ast::While>) -> Resul
         LoopEntry::Backward(label) => *label,
         LoopEntry::Forward(_) => unreachable!("while loop should have backward entry"),
     };
-    emit_backward_jmp(m, while_.cond_span(), label)?;
+    emit_backward_jmp(m, cond_span, label)?;
 
     m.end_loop(prev_loop)?;
 
     Ok(())
 }
 
-fn emit_stmt_for<'a>(m: &mut State<'a>, for_: Node<'a, ast::ForIn>) -> Result<()> {
-    if let ast::ExprKind::Range(range) = for_.iter().kind() {
+fn emit_stmt_for<'a>(m: &mut State<'a>, for_: Node<ast::ForIn>) -> Result<()> {
+    if let ast::ExprKind::Range(range) = for_.iter(m.ast).kind(m.ast) {
         emit_stmt_for_range(m, for_, range)
     } else {
         emit_stmt_for_iter(m, for_)
@@ -1982,45 +1985,50 @@ exit:
 
 fn emit_stmt_for_range<'a>(
     m: &mut State<'a>,
-    for_: Node<'a, ast::ForIn>,
-    range: Node<'a, ast::Range>,
+    for_: Node<ast::ForIn>,
+    range: Node<ast::Range>,
 ) -> Result<()> {
     m.begin_scope();
 
-    let control = fresh_var(m, range.start_span())?;
-    let control_v = eval_expr_reuse(m, range.start(), range.start_span(), control)?;
-    value_force_reg(m, control_v, control)?;
-    let _ = m.declare_local_in(for_.item().get(), control, for_.item_span(), Immutable)?;
+    let item = for_.item(m.ast);
+    let iter_span = for_.iter(m.ast).span(m.ast);
+    let start = range.start(m.ast);
+    let end_node = range.end(m.ast);
 
-    let end = fresh_var(m, range.end_span())?;
-    let end_v = eval_expr_reuse(m, range.end(), range.end_span(), end)?;
+    let control = fresh_var(m, start.span(m.ast))?;
+    let control_v = eval_expr_reuse(m, start, control)?;
+    value_force_reg(m, control_v, control)?;
+    let _ = m.declare_local_in(item.get(m.ast), control, item.span(m.ast), Immutable)?;
+
+    let end = fresh_var(m, end_node.span(m.ast))?;
+    let end_v = eval_expr_reuse(m, end_node, end)?;
     value_force_reg(m, end_v, end)?;
-    let _ = m.declare_local_in("@end", end, for_.item_span(), Immutable)?;
+    let _ = m.declare_local_in("@end", end, item.span(m.ast), Immutable)?;
 
     let prev_loop = m.begin_loop(ForwardLoopEntry);
 
     let condition_label = BackwardLabel::bind(f!(m));
     let mut loop_ = f!(m).loop_.take().expect("some loop");
-    match *range.kind() {
+    match range.kind(m.ast) {
         ast::RangeKind::Inclusive => {
-            m.emit(asm::isle(control, end), for_.iter_span());
+            m.emit(asm::isle(control, end), iter_span);
         }
         ast::RangeKind::Exclusive => {
-            m.emit(asm::islt(control, end), for_.iter_span());
+            m.emit(asm::islt(control, end), iter_span);
         }
     }
-    emit_forward_jmp(m, for_.iter_span(), &mut loop_.exit);
+    emit_forward_jmp(m, iter_span, &mut loop_.exit);
     f!(m).loop_ = Some(loop_);
 
     m.begin_scope();
-    emit_stmt_list(m, for_.body())?;
+    emit_stmt_list(m, for_.body(m.ast))?;
     m.end_scope();
 
     let mut loop_ = f!(m).loop_.take().expect("some loop");
     loop_.bind_entry(f!(m))?;
     f!(m).loop_ = Some(loop_);
 
-    let span = for_.iter_span();
+    let span = iter_span;
     let pos = f!(m).code.len();
     let offset = condition_label.offset(pos, span)?;
     if offset.get().get() >= i16::MAX as i32 {
@@ -2088,36 +2096,40 @@ start:
 exit:
 
 */
-fn emit_stmt_for_iter<'a>(m: &mut State<'a>, for_: Node<'a, ast::ForIn>) -> Result<()> {
+fn emit_stmt_for_iter<'a>(m: &mut State<'a>, for_: Node<ast::ForIn>) -> Result<()> {
     m.begin_scope();
 
-    let iterable_v = eval_expr(m, for_.iter(), for_.iter_span())?;
+    let iter_node = for_.iter(m.ast);
+    let iter_span = iter_node.span(m.ast);
+    let item = for_.item(m.ast);
+
+    let iterable_v = eval_expr(m, iter_node)?;
     let iterable = value_to_reg(m, iterable_v)?;
 
     // NOTE: variables must be at bottom of frame, freeing `iterable` before allocating `iterator` and `control`.
     // This is fine because we're not evaluating any other expressions which may clobber `iterable`.
     free_reg(m, iterable);
 
-    let iterator = fresh_var(m, for_.iter_span())?;
-    let _ = m.declare_local_in("@iterator", iterator, for_.iter_span(), Immutable)?;
-    let control = fresh_var(m, for_.iter_span())?;
-    let _ = m.declare_local_in(for_.item().get(), control, for_.item_span(), Immutable)?;
+    let iterator = fresh_var(m, iter_span)?;
+    let _ = m.declare_local_in("@iterator", iterator, iter_span, Immutable)?;
+    let control = fresh_var(m, iter_span)?;
+    let _ = m.declare_local_in(item.get(m.ast), control, item.span(m.ast), Immutable)?;
 
-    m.emit(asm::iter(iterator, iterable), for_.iter_span());
+    m.emit(asm::iter(iterator, iterable), iter_span);
 
     let prev_loop = m.begin_loop(BackwardLoopEntry);
 
     m.emit(
         asm::call(control, iterator, unsafe { Imm8::new_unchecked(0) }),
-        for_.iter_span(),
+        iter_span,
     );
-    m.emit(asm::isnotnil(control), for_.iter_span());
+    m.emit(asm::isnotnil(control), iter_span);
     let mut loop_ = f!(m).loop_.take().expect("some loop");
-    emit_forward_jmp(m, for_.iter_span(), &mut loop_.exit);
+    emit_forward_jmp(m, iter_span, &mut loop_.exit);
     f!(m).loop_ = Some(loop_);
 
     m.begin_scope();
-    emit_stmt_list(m, for_.body())?;
+    emit_stmt_list(m, for_.body(m.ast))?;
     m.end_scope();
 
     let start = match f!(&m)
@@ -2131,7 +2143,7 @@ fn emit_stmt_for_iter<'a>(m: &mut State<'a>, for_: Node<'a, ast::ForIn>) -> Resu
         LoopEntry::Backward(label) => *label,
         LoopEntry::Forward(_) => unreachable!("for-in-iter loop should have backward entry"),
     };
-    emit_backward_jmp(m, for_.iter_span(), start)?;
+    emit_backward_jmp(m, iter_span, start)?;
 
     m.end_loop(prev_loop)?;
     m.end_scope();
@@ -2139,7 +2151,13 @@ fn emit_stmt_for_iter<'a>(m: &mut State<'a>, for_: Node<'a, ast::ForIn>) -> Resu
     Ok(())
 }
 
-fn emit_stmt_func<'a>(m: &mut State<'a>, func: Node<'a, ast::FuncDecl>) -> Result<()> {
+fn emit_stmt_func<'a>(m: &mut State<'a>, func: Node<ast::FuncDecl>) -> Result<()> {
+    let name_node = func.name(m.ast);
+    let name = name_node.get(m.ast);
+    let span = name_node.span(m.ast);
+    let params = func.params(m.ast);
+    let body = func.body(m.ast).body(m.ast);
+
     if m.is_top_level() {
         // top-level: emit a function table entry
         let id = f!(m)
@@ -2150,34 +2168,16 @@ fn emit_stmt_func<'a>(m: &mut State<'a>, func: Node<'a, ast::FuncDecl>) -> Resul
             .pop()
             .expect("some function");
 
-        let f = emit_func(
-            m,
-            id,
-            func.name().get().into(),
-            func.name_span(),
-            func.params(),
-            func.params_spans(),
-            func.body().body(),
-        )?;
+        let f = emit_func(m, id, name.into(), span, params, body)?;
 
         m.define_function(id, f);
 
         Ok(())
     } else {
         // local: emit a closure in a local variable
-        let span = func.name_span();
-        let name = func.name().get();
         let id = m.func_table.reserve(name, span)?;
 
-        let (func, closure) = emit_closure(
-            m,
-            id,
-            name.into(),
-            span,
-            func.params(),
-            func.params_spans(),
-            func.body().body(),
-        )?;
+        let (func, closure) = emit_closure(m, id, name.into(), span, params, body)?;
 
         m.func_table.define(id, func);
         let id = f!(m).literals.closure(closure, span)?;
@@ -2188,58 +2188,64 @@ fn emit_stmt_func<'a>(m: &mut State<'a>, func: Node<'a, ast::FuncDecl>) -> Resul
     }
 }
 
-fn emit_stmt_expr<'a>(m: &mut State<'a>, node: Node<'a, ast::StmtExpr>, span: Span) -> Result<()> {
+fn emit_stmt_expr<'a>(m: &mut State<'a>, node: Node<ast::StmtExpr>) -> Result<()> {
     m.begin_scope();
-    let _ = eval_expr(m, node.inner(), node.inner_span())?;
+    let _ = eval_expr(m, node.inner(m.ast))?;
     m.end_scope();
 
     Ok(())
 }
 
-enum Import<'a> {
-    Named(Node<'a, ast::Import>),
-    Bare(Node<'a, ast::ImportBare>),
+enum Import {
+    Named(Node<ast::Import>),
+    Bare(Node<ast::ImportBare>),
 }
 
-fn emit_stmt_import<'a>(m: &mut State<'a>, node: Import<'a>, span: Span) -> Result<()> {
-    let import_info = match node {
+fn emit_stmt_import<'a>(m: &mut State<'a>, node: Import) -> Result<()> {
+    let (span, import_info) = match node {
         Import::Named(node) => {
             // import a as x, b as y, c as z from "spec"
-            let spec = node.path().get();
+            let span = node.span(m.ast);
+            let spec = node.path(m.ast).get(m.ast);
 
             let mut bindings = vec![in m.buf];
-            for item in node.items() {
-                let name = item.name().get();
-                let alias = match item.alias().as_option() {
-                    Some(alias) => alias.get(),
-                    None => name,
+            for item in node.items(m.ast) {
+                let name = item.name(m.ast).get(m.ast);
+                let (alias, alias_span) = match item.alias(m.ast) {
+                    Some(alias) => (alias.get(m.ast), alias.span(m.ast)),
+                    None => (name, Span::empty()),
                 };
 
                 if m.is_top_level() {
                     let id = m.expect_module_var(name).id;
                     bindings.push((name.to_string(), ImportBinding::Mvar(id)))
                 } else {
-                    let reg = m.declare_local(alias, item.alias_span(), Immutable)?;
+                    let reg = m.declare_local(alias, alias_span, Immutable)?;
                     bindings.push((name.to_string(), ImportBinding::Reg(reg)))
                 }
             }
 
-            ImportInfo::named(spec.to_string(), bindings.into_iter().collect())
+            (
+                span,
+                ImportInfo::named(spec.to_string(), bindings.into_iter().collect()),
+            )
         }
         Import::Bare(node) => {
             // import "spec" as name
-            let spec = node.path().get();
-            let binding = node.binding().get();
+            let span = node.span(m.ast);
+            let spec = node.path(m.ast).get(m.ast);
+            let binding_node = node.binding(m.ast);
+            let binding = binding_node.get(m.ast);
 
             let binding = if m.is_top_level() {
                 let id = m.expect_module_var(binding).id;
                 ImportBinding::Mvar(id)
             } else {
-                let reg = m.declare_local(binding, node.binding_span(), Immutable)?;
+                let reg = m.declare_local(binding, binding_node.span(m.ast), Immutable)?;
                 ImportBinding::Reg(reg)
             };
 
-            ImportInfo::bare(spec.to_string(), binding)
+            (span, ImportInfo::bare(spec.to_string(), binding))
         }
     };
 
@@ -2251,75 +2257,69 @@ fn emit_stmt_import<'a>(m: &mut State<'a>, node: Import<'a>, span: Span) -> Resu
 
 fn eval_expr_maybe_reuse<'a>(
     m: &mut State<'a>,
-    expr: Node<'a, ast::Expr>,
-    span: Span,
+    expr: Node<ast::Expr>,
     dst: Option<Reg>,
 ) -> Result<Value<'a>> {
     #[cfg(debug_assertions)]
     if option_env!("PRINT_REGALLOC").is_some() {
-        eprintln!("== eval expr {expr:?}");
+        eprintln!("== eval expr {:?}", expr.debug(m.ast));
     }
 
-    let result = match expr.kind() {
-        ast::ExprKind::Return(node) => eval_expr_return(m, node, span, dst),
-        ast::ExprKind::Break(node) => eval_expr_break(m, node, span, dst),
-        ast::ExprKind::Continue(node) => eval_expr_continue(m, node, span, dst),
-        ast::ExprKind::IfSimple(node) => eval_expr_if(m, If::Simple(node), span, dst),
-        ast::ExprKind::IfMulti(node) => eval_expr_if(m, If::Multi(node), span, dst),
-        ast::ExprKind::Block(node) => eval_expr_block(m, node, span, dst),
-        ast::ExprKind::FuncAnon(node) => eval_expr_func(m, node, span, dst),
-        ast::ExprKind::GetVar(node) => eval_expr_get_var(m, node, span, dst),
-        ast::ExprKind::SetVar(node) => eval_expr_set_var(m, node, span, dst),
-        ast::ExprKind::GetField(node) => eval_expr_get_field(m, node, span, dst),
-        ast::ExprKind::SetField(node) => eval_expr_set_field(m, node, span, dst),
-        ast::ExprKind::GetIndex(node) => eval_expr_get_index(m, node, span, dst),
-        ast::ExprKind::SetIndex(node) => eval_expr_set_index(m, node, span, dst),
-        ast::ExprKind::Call(node) => eval_expr_call(m, node, span, dst),
-        ast::ExprKind::Infix(node) => eval_expr_infix(m, node, span, dst),
-        ast::ExprKind::Prefix(node) => eval_expr_prefix(m, node, span, dst),
-        ast::ExprKind::List(node) => eval_expr_list(m, node, span, dst),
-        ast::ExprKind::Table(node) => eval_expr_table(m, node, span, dst),
-        ast::ExprKind::Int32(node) => Ok(eval_expr_int(m, IntExpr::I32(node), span)),
-        ast::ExprKind::Int64(node) => Ok(eval_expr_int(m, IntExpr::I64(node), span)),
-        ast::ExprKind::Float32(node) => Ok(eval_expr_float(m, FloatExpr::F32(node), span)),
-        ast::ExprKind::Float64(node) => Ok(eval_expr_float(m, FloatExpr::F64(node), span)),
-        ast::ExprKind::Bool(node) => Ok(eval_expr_bool(m, node, span)),
-        ast::ExprKind::Str(node) => Ok(eval_expr_str(m, node, span)),
-        ast::ExprKind::Nil(node) => Ok(eval_expr_nil(m, node, span)),
+    let result = match expr.kind(m.ast) {
+        ast::ExprKind::Return(node) => eval_expr_return(m, node, dst),
+        ast::ExprKind::Break(node) => eval_expr_break(m, node, dst),
+        ast::ExprKind::Continue(node) => eval_expr_continue(m, node, dst),
+        ast::ExprKind::IfSimple(node) => eval_expr_if(m, If::Simple(node), dst),
+        ast::ExprKind::IfMulti(node) => eval_expr_if(m, If::Multi(node), dst),
+        ast::ExprKind::Block(node) => eval_expr_block(m, node, dst),
+        ast::ExprKind::FuncAnon(node) => eval_expr_func(m, node, dst),
+        ast::ExprKind::GetVar(node) => eval_expr_get_var(m, node, dst),
+        ast::ExprKind::SetVar(node) => eval_expr_set_var(m, node, dst),
+        ast::ExprKind::GetField(node) => eval_expr_get_field(m, node, dst),
+        ast::ExprKind::SetField(node) => eval_expr_set_field(m, node, dst),
+        ast::ExprKind::GetIndex(node) => eval_expr_get_index(m, node, dst),
+        ast::ExprKind::SetIndex(node) => eval_expr_set_index(m, node, dst),
+        ast::ExprKind::Call(node) => eval_expr_call(m, node, dst),
+        ast::ExprKind::Infix(node) => eval_expr_infix(m, node, dst),
+        ast::ExprKind::Prefix(node) => eval_expr_prefix(m, node, dst),
+        ast::ExprKind::List(node) => eval_expr_list(m, node, dst),
+        ast::ExprKind::Table(node) => eval_expr_table(m, node, dst),
+        ast::ExprKind::Int32(node) => Ok(eval_expr_int(m, IntExpr::I32(node))),
+        ast::ExprKind::Int64(node) => Ok(eval_expr_int(m, IntExpr::I64(node))),
+        ast::ExprKind::Float32(node) => Ok(eval_expr_float(m, FloatExpr::F32(node))),
+        ast::ExprKind::Float64(node) => Ok(eval_expr_float(m, FloatExpr::F64(node))),
+        ast::ExprKind::Bool(node) => Ok(eval_expr_bool(m, node)),
+        ast::ExprKind::Str(node) => Ok(eval_expr_str(m, node)),
+        ast::ExprKind::Nil(node) => Ok(eval_expr_nil(m, node)),
         ast::ExprKind::Range(_) => unreachable!("range appears outside of for-in"),
     };
 
     #[cfg(debug_assertions)]
     if option_env!("PRINT_REGALLOC").is_some() {
-        eprintln!("== end expr {expr:?}");
+        eprintln!("== end expr {:?}", expr.debug(m.ast));
     }
 
     result
 }
 
-fn eval_expr<'a>(m: &mut State<'a>, expr: Node<'a, ast::Expr>, span: Span) -> Result<Value<'a>> {
-    eval_expr_maybe_reuse(m, expr, span, None)
+fn eval_expr<'a>(m: &mut State<'a>, expr: Node<ast::Expr>) -> Result<Value<'a>> {
+    eval_expr_maybe_reuse(m, expr, None)
 }
 
-fn eval_expr_reuse<'a>(
-    m: &mut State<'a>,
-    expr: Node<'a, ast::Expr>,
-    span: Span,
-    dst: Reg,
-) -> Result<Value<'a>> {
-    eval_expr_maybe_reuse(m, expr, span, Some(dst))
+fn eval_expr_reuse<'a>(m: &mut State<'a>, expr: Node<ast::Expr>, dst: Reg) -> Result<Value<'a>> {
+    eval_expr_maybe_reuse(m, expr, Some(dst))
 }
 
 fn eval_expr_return<'a>(
     m: &mut State<'a>,
-    node: Node<'a, ast::Return>,
-    span: Span,
+    node: Node<ast::Return>,
     _dst: Option<Reg>,
 ) -> Result<Value<'a>> {
+    let span = node.span(m.ast);
     let dst = R0;
 
-    if let Some(value) = node.value().as_option() {
-        let value = eval_expr_reuse(m, value, node.value_span(), dst)?;
+    if let Some(value) = node.value(m.ast) {
+        let value = eval_expr_reuse(m, value, dst)?;
         let value = value_to_reg_reuse(m, value, dst)?;
 
         if value != R0 {
@@ -2338,10 +2338,10 @@ fn eval_expr_return<'a>(
 
 fn eval_expr_break<'a>(
     m: &mut State<'a>,
-    brk: Node<'a, ast::Break>,
-    span: Span,
+    brk: Node<ast::Break>,
     dst: Option<Reg>,
 ) -> Result<Value<'a>> {
+    let span = brk.span(m.ast);
     let Some(mut loop_) = f!(m).loop_.take() else {
         return error_span("cannot use `break` outside of loop", span).into();
     };
@@ -2356,10 +2356,10 @@ fn eval_expr_break<'a>(
 
 fn eval_expr_continue<'a>(
     m: &mut State<'a>,
-    brk: Node<'a, ast::Continue>,
-    span: Span,
+    brk: Node<ast::Continue>,
     dst: Option<Reg>,
 ) -> Result<Value<'a>> {
+    let span = brk.span(m.ast);
     let Some(mut loop_) = f!(m).loop_.take() else {
         return error_span("cannot use `continue` outside of loop", span).into();
     };
@@ -2378,17 +2378,16 @@ fn eval_expr_continue<'a>(
     Ok(Value::nil(span))
 }
 
-enum If<'a> {
-    Simple(Node<'a, ast::IfSimple>),
-    Multi(Node<'a, ast::IfMulti>),
+enum If {
+    Simple(Node<ast::IfSimple>),
+    Multi(Node<ast::IfMulti>),
 }
 
-fn eval_expr_if<'a>(
-    m: &mut State<'a>,
-    node: If<'a>,
-    span: Span,
-    dst: Option<Reg>,
-) -> Result<Value<'a>> {
+fn eval_expr_if<'a>(m: &mut State<'a>, node: If, dst: Option<Reg>) -> Result<Value<'a>> {
+    let span = match node {
+        If::Simple(node) => node.span(m.ast),
+        If::Multi(node) => node.span(m.ast),
+    };
     let out = maybe_reuse_reg(m, span, dst)?;
 
     let mut exit = ForwardLabel::new(m.buf);
@@ -2403,34 +2402,36 @@ fn eval_expr_if<'a>(
             };
 
             // if the condition is true, execute `body`. otherwise, `jmp` to `tail`.
-            emit_if_cond(m, node.cond(), node.cond_span(), out, &mut targets)?;
+            emit_if_cond(m, node.cond(m.ast), out, &mut targets)?;
             emit_forward_jmp(m, span, &mut targets.next);
 
             targets.body.bind(f!(m))?;
 
             m.begin_scope();
-            let value = eval_block(m, node.body(), Some(out))?;
+            let value = eval_block(m, node.body(m.ast), Some(out))?;
             value_force_reg(m, value, out)?;
             m.end_scope();
 
+            let tail = node.tail(m.ast);
             // if `tail` exists and we execute `body`, we should skip `tail`.
-            if node.tail().is_some() {
+            if tail.is_some() {
                 emit_forward_jmp(m, span, &mut exit);
             }
 
             targets.next.bind(f!(m))?;
 
-            if let Some(tail) = node.tail().as_option() {
-                let value = eval_expr_block(m, tail, node.tail_span(), Some(out))?;
+            if let Some(tail) = tail {
+                let value = eval_expr_block(m, tail, Some(out))?;
                 value_force_reg(m, value, out)?;
             }
 
-            if node.tail().is_some() {
+            if tail.is_some() {
                 exit.bind(f!(m))?;
             }
         }
         If::Multi(node) => {
-            let mut branches = node.branches().iter().peekable();
+            let tail = node.tail(m.ast);
+            let mut branches = node.branches(m.ast).iter().peekable();
 
             while let Some(branch) = branches.next() {
                 let mut targets = BranchTargets {
@@ -2439,17 +2440,17 @@ fn eval_expr_if<'a>(
                 };
 
                 // if the condition is true, execute `body`. otherwise, `jmp` to `tail`.
-                emit_if_cond(m, branch.cond(), branch.cond_span(), out, &mut targets)?;
+                emit_if_cond(m, branch.cond(m.ast), out, &mut targets)?;
                 emit_forward_jmp(m, span, &mut targets.next);
 
                 targets.body.bind(f!(m))?;
 
                 m.begin_scope();
-                let value = eval_block(m, branch.body(), Some(out))?;
+                let value = eval_block(m, branch.body(m.ast), Some(out))?;
                 value_force_reg(m, value, out)?;
                 m.end_scope();
 
-                let has_next = branches.peek().is_some() || node.tail().is_some();
+                let has_next = branches.peek().is_some() || tail.is_some();
                 if has_next {
                     emit_forward_jmp(m, span, &mut exit);
                 }
@@ -2457,8 +2458,8 @@ fn eval_expr_if<'a>(
                 targets.next.bind(f!(m))?;
             }
 
-            if let Some(tail) = node.tail().as_option() {
-                let value = eval_expr_block(m, tail, node.tail_span(), Some(out))?;
+            if let Some(tail) = tail {
+                let value = eval_expr_block(m, tail, Some(out))?;
                 value_force_reg(m, value, out)?;
             }
 
@@ -2476,79 +2477,83 @@ struct BranchTargets<'a> {
 
 fn emit_if_cond<'a>(
     m: &mut State<'a>,
-    node: Node<'a, ast::Expr>,
-    span: Span,
+    node: Node<ast::Expr>,
     dst: Reg,
     targets: &mut BranchTargets<'a>,
 ) -> Result<()> {
-    emit_if_cond_inner(m, node, span, dst, false, targets)
+    emit_if_cond_inner(m, node, dst, false, targets)
 }
 
 fn emit_if_cond_inner<'a>(
     m: &mut State<'a>,
-    node: Node<'a, ast::Expr>,
-    span: Span,
+    node: Node<ast::Expr>,
     dst: Reg,
     negated: bool,
     targets: &mut BranchTargets<'a>,
 ) -> Result<()> {
+    let span = node.span(m.ast);
     use ast::InfixOp as Op;
-    match node.kind() {
-        ast::ExprKind::Infix(node) if node.op().is_logical() => match (*node.op(), negated) {
-            (Op::And, false) => {
-                emit_if_cond_inner(m, node.lhs(), node.lhs_span(), dst, false, targets)?;
-                emit_forward_jmp(m, span, &mut targets.next);
-                emit_if_cond_inner(m, node.rhs(), node.rhs_span(), dst, false, targets)?;
-                // `rhs` jmp is emitted by caller
+    match node.kind(m.ast) {
+        ast::ExprKind::Infix(node) if node.op(m.ast).is_logical() => {
+            match (node.op(m.ast), negated) {
+                (Op::And, false) => {
+                    emit_if_cond_inner(m, node.lhs(m.ast), dst, false, targets)?;
+                    emit_forward_jmp(m, span, &mut targets.next);
+                    emit_if_cond_inner(m, node.rhs(m.ast), dst, false, targets)?;
+                    // `rhs` jmp is emitted by caller
 
-                Ok(())
+                    Ok(())
+                }
+                (Op::And, true) => {
+                    // de morgan says: not(lhs and rhs) == not(lhs) or not(rhs)
+                    // semantics:
+                    //   if not(lhs) do body()
+                    //   else if not(rhs) do body()
+                    //   end
+                    emit_if_cond_inner(m, node.lhs(m.ast), dst, false, targets)?;
+                    emit_forward_jmp(m, span, &mut targets.body);
+                    emit_if_cond_inner(m, node.rhs(m.ast), dst, true, targets)?;
+                    // `rhs` jmp is emitted by caller
+
+                    Ok(())
+                }
+
+                (Op::Or, false) => {
+                    // semantics:
+                    //   if lhs do body()
+                    //   else if rhs do body()
+                    //   end
+                    emit_if_cond_inner(m, node.lhs(m.ast), dst, true, targets)?;
+                    emit_forward_jmp(m, span, &mut targets.body);
+                    emit_if_cond_inner(m, node.rhs(m.ast), dst, false, targets)?;
+                    // `rhs` jmp is emitted by caller
+
+                    Ok(())
+                }
+                (Op::Or, true) => {
+                    // de morgan says: not(lhs or rhs) == not(lhs) and not(rhs)
+                    // semantics:
+                    //   if not(lhs) do
+                    //     if not(rhs) do body() end
+                    //   end
+                    emit_if_cond_inner(m, node.lhs(m.ast), dst, true, targets)?;
+                    emit_forward_jmp(m, span, &mut targets.next);
+                    emit_if_cond_inner(m, node.rhs(m.ast), dst, true, targets)?;
+                    // `rhs` jmp is emitted by caller
+
+                    Ok(())
+                }
+
+                _ => unreachable!(),
             }
-            (Op::And, true) => {
-                // de morgan says: not(lhs and rhs) == not(lhs) or not(rhs)
-                // semantics:
-                //   if not(lhs) do body()
-                //   else if not(rhs) do body()
-                //   end
-                emit_if_cond_inner(m, node.lhs(), node.lhs_span(), dst, false, targets)?;
-                emit_forward_jmp(m, span, &mut targets.body);
-                emit_if_cond_inner(m, node.rhs(), node.rhs_span(), dst, true, targets)?;
-                // `rhs` jmp is emitted by caller
+        }
 
-                Ok(())
-            }
-
-            (Op::Or, false) => {
-                // semantics:
-                //   if lhs do body()
-                //   else if rhs do body()
-                //   end
-                emit_if_cond_inner(m, node.lhs(), node.lhs_span(), dst, true, targets)?;
-                emit_forward_jmp(m, span, &mut targets.body);
-                emit_if_cond_inner(m, node.rhs(), node.rhs_span(), dst, false, targets)?;
-                // `rhs` jmp is emitted by caller
-
-                Ok(())
-            }
-            (Op::Or, true) => {
-                // de morgan says: not(lhs or rhs) == not(lhs) and not(rhs)
-                // semantics:
-                //   if not(lhs) do
-                //     if not(rhs) do body() end
-                //   end
-                emit_if_cond_inner(m, node.lhs(), node.lhs_span(), dst, true, targets)?;
-                emit_forward_jmp(m, span, &mut targets.next);
-                emit_if_cond_inner(m, node.rhs(), node.rhs_span(), dst, true, targets)?;
-                // `rhs` jmp is emitted by caller
-
-                Ok(())
-            }
-
-            _ => unreachable!(),
-        },
-
-        ast::ExprKind::Infix(node) if node.op().is_comparison() => {
-            let lhs = eval_expr_reuse(m, node.lhs(), node.lhs_span(), dst)?;
-            let rhs = eval_expr(m, node.rhs(), node.rhs_span())?;
+        ast::ExprKind::Infix(node) if node.op(m.ast).is_comparison() => {
+            let op = node.op(m.ast);
+            let rhs_node = node.rhs(m.ast);
+            let rhs_span = rhs_node.span(m.ast);
+            let lhs = eval_expr_reuse(m, node.lhs(m.ast), dst)?;
+            let rhs = eval_expr(m, rhs_node)?;
 
             // put whichever side is const on the rhs
             let (lhs, rhs) = if rhs.is_const() {
@@ -2560,33 +2565,33 @@ fn emit_if_cond_inner<'a>(
             };
 
             let lhs = value_to_reg_reuse(m, lhs, dst)?;
-            let insn = if node.op().is_eq() && rhs.is_const() {
+            let insn = if op.is_eq() && rhs.is_const() {
                 use ValueKind as V;
 
-                match (*node.op(), negated) {
+                match (op, negated) {
                     (Op::Eq, false) | (Op::Ne, true) => match rhs.kind {
                         V::Nil => asm::isnil(lhs),
                         V::Bool(true) => asm::istrue(lhs),
                         V::Bool(false) => asm::isfalse(lhs),
-                        V::Int(v) => asm::iseqi(lhs, f!(m).literals.i64(v, node.rhs_span())?),
-                        V::Float(v) => asm::iseqf(lhs, f!(m).literals.f64(v, node.rhs_span())?),
-                        V::Str(v) => asm::iseqs(lhs, f!(m).literals.str(v, node.rhs_span())?),
+                        V::Int(v) => asm::iseqi(lhs, f!(m).literals.i64(v, rhs_span)?),
+                        V::Float(v) => asm::iseqf(lhs, f!(m).literals.f64(v, rhs_span)?),
+                        V::Str(v) => asm::iseqs(lhs, f!(m).literals.str(v, rhs_span)?),
                         _ => unreachable!("ICE: non-const value in rhs of const eq path"),
                     },
                     (Op::Ne, false) | (Op::Eq, true) => match rhs.kind {
                         V::Nil => asm::isnotnil(lhs),
                         V::Bool(true) => asm::isfalse(lhs),
                         V::Bool(false) => asm::istrue(lhs),
-                        V::Int(v) => asm::isnei(lhs, f!(m).literals.i64(v, node.rhs_span())?),
-                        V::Float(v) => asm::isnef(lhs, f!(m).literals.f64(v, node.rhs_span())?),
-                        V::Str(v) => asm::isnes(lhs, f!(m).literals.str(v, node.rhs_span())?),
+                        V::Int(v) => asm::isnei(lhs, f!(m).literals.i64(v, rhs_span)?),
+                        V::Float(v) => asm::isnef(lhs, f!(m).literals.f64(v, rhs_span)?),
+                        V::Str(v) => asm::isnes(lhs, f!(m).literals.str(v, rhs_span)?),
                         _ => unreachable!("ICE: non-const value in rhs of const eq path"),
                     },
                     _ => unreachable!("ICE: non-eq op in eq op path"),
                 }
             } else {
                 let rhs = value_to_reg(m, rhs)?;
-                let insn = match (*node.op(), negated) {
+                let insn = match (op, negated) {
                     (Op::Eq, false) | (Op::Ne, true) => asm::iseq(lhs, rhs),
                     (Op::Ne, false) | (Op::Eq, true) => asm::isne(lhs, rhs),
                     (Op::Gt, false) | (Op::Le, true) => asm::isgt(lhs, rhs),
@@ -2608,25 +2613,25 @@ fn emit_if_cond_inner<'a>(
             Ok(())
         }
 
-        ast::ExprKind::Prefix(node) if *node.op() == ast::PrefixOp::Not => {
-            emit_if_cond_inner(m, node.rhs(), node.rhs_span(), dst, true, targets)
+        ast::ExprKind::Prefix(node) if node.op(m.ast) == ast::PrefixOp::Not => {
+            emit_if_cond_inner(m, node.rhs(m.ast), dst, true, targets)
         }
 
-        _ => emit_if_cond_generic(m, node, span, dst, negated, targets),
+        _ => emit_if_cond_generic(m, node, dst, negated, targets),
     }
 }
 
 fn emit_if_cond_generic<'a>(
     m: &mut State<'a>,
-    node: Node<'a, ast::Expr>,
-    span: Span,
+    node: Node<ast::Expr>,
     dst: Reg,
     negated: bool,
     targets: &mut BranchTargets<'a>,
 ) -> Result<()> {
+    let span = node.span(m.ast);
     // we don't know what `node` holds, so we have to emit it into `dst`
     // and then test it.
-    let value = eval_expr_reuse(m, node, span, dst)?;
+    let value = eval_expr_reuse(m, node, dst)?;
     let value = value_to_reg_reuse(m, value, dst)?;
 
     // values will be coerced to `bool` by `isfalse`/`istrue`.
@@ -2651,32 +2656,30 @@ fn emit_if_cond_generic<'a>(
 
 fn eval_expr_block<'a>(
     m: &mut State<'a>,
-    block: Node<'a, ast::Block>,
-    span: Span,
+    block: Node<ast::Block>,
     dst: Option<Reg>,
 ) -> Result<Value<'a>> {
     m.begin_scope();
-    let dst = eval_block(m, block.body(), dst)?;
+    let dst = eval_block(m, block.body(m.ast), dst)?;
     m.end_scope();
     Ok(dst)
 }
 
 fn eval_expr_func<'a>(
     m: &mut State<'a>,
-    func: Node<'a, ast::FuncAnon>,
-    span: Span,
+    func: Node<ast::FuncAnon>,
     dst: Option<Reg>,
 ) -> Result<Value<'a>> {
-    let span = if func.name().is_some() {
-        func.name_span()
-    } else {
-        func.body_span()
+    let body = func.body(m.ast);
+    let span = match func.name(m.ast) {
+        Some(name) => name.span(m.ast),
+        None => body.span(m.ast),
     };
 
     let dst = maybe_reuse_reg(m, span, dst)?;
 
-    let name: Cow<_> = if let Some(name) = func.name().as_option() {
-        let name = name.get();
+    let name: Cow<_> = if let Some(name) = func.name(m.ast) {
+        let name = name.get(m.ast);
         format!("closure{{{name}@{span}}}").into()
     } else {
         format!("closure{{@{span}}}").into()
@@ -2687,15 +2690,7 @@ fn eval_expr_func<'a>(
     // them ahead of time
     let id = m.func_table.reserve(name.clone(), span)?;
 
-    let (func, closure) = emit_closure(
-        m,
-        id,
-        name,
-        span,
-        func.params(),
-        func.params_spans(),
-        func.body().body(),
-    )?;
+    let (func, closure) = emit_closure(m, id, name, span, func.params(m.ast), body.body(m.ast))?;
 
     m.func_table.define(id, func);
     let id = f!(m).literals.closure(closure, span)?;
@@ -2706,15 +2701,15 @@ fn eval_expr_func<'a>(
 
 fn eval_expr_get_var<'a>(
     m: &mut State<'a>,
-    get: Node<'a, ast::GetVar>,
-    span: Span,
+    get: Node<ast::GetVar>,
     dst: Option<Reg>,
 ) -> Result<Value<'a>> {
-    let span = get.name_span();
+    let name = get.name(m.ast);
+    let span = name.span(m.ast);
 
     // variable must exist at this point
     match m
-        .resolve(get.name().get(), get.name_span())?
+        .resolve(name.get(m.ast), span)?
         .ok_or_else(|| error_span("could not resolve name", span))?
     {
         Symbol::Local { reg, .. } => Ok(Value::dynamic(reg, span)),
@@ -2743,11 +2738,11 @@ fn eval_expr_get_var<'a>(
 
 fn eval_expr_set_var<'a>(
     m: &mut State<'a>,
-    set: Node<'a, ast::SetVar>,
-    span: Span,
+    set: Node<ast::SetVar>,
     dst: Option<Reg>,
 ) -> Result<Value<'a>> {
     let _ = dst;
+    let span = set.span(m.ast);
 
     #[derive(Clone, Copy)]
     enum Id {
@@ -2800,10 +2795,13 @@ fn eval_expr_set_var<'a>(
         }
     }
 
+    let base_name = set.base(m.ast).name(m.ast);
+    let base_name_span = base_name.span(m.ast);
+
     // variable must exist at this point
     let id = match m
-        .resolve(set.base().name().get(), set.base().name_span())?
-        .ok_or_else(|| error_span("could not resolve name", set.base().name_span()))?
+        .resolve(base_name.get(m.ast), base_name_span)?
+        .ok_or_else(|| error_span("could not resolve name", base_name_span))?
     {
         // when adding other symbols, remember to error out here,
         // only local variables may be assigned to
@@ -2820,10 +2818,10 @@ fn eval_expr_set_var<'a>(
     };
 
     // lhs is always a register, so we only evaluate rhs, and emit either `vv` or `vn`.
-    let (vv, vn): (fn(Reg, Reg, Reg) -> Insn, fn(Reg, Reg, Lit8) -> Insn) = match *set.op() {
+    let (vv, vn): (fn(Reg, Reg, Reg) -> Insn, fn(Reg, Reg, Lit8) -> Insn) = match set.op(m.ast) {
         ast::AssignOp::None => {
             // emit the value, then optionally store it in upvalue/module var
-            let value = eval_expr_reuse(m, set.value(), set.value_span(), id.dst())?;
+            let value = eval_expr_reuse(m, set.value(m.ast), id.dst())?;
             match id {
                 Id::Reg(reg) => {
                     value_force_reg(m, value, reg)?;
@@ -2846,10 +2844,10 @@ fn eval_expr_set_var<'a>(
 
     // For arithmetic assign, first need to load the value from upvalue/module var.
     // If `id` is a register, this will do nothing.
-    id.load(m, set.base().name_span())?;
+    id.load(m, base_name_span)?;
 
     // Then evaluate the rhs:
-    let value = eval_expr(m, set.value(), set.value_span())?;
+    let value = eval_expr(m, set.value(m.ast))?;
     let value = value_to_operand(m, value)?;
     let insn = match value {
         Operand::Reg(rhs) => vv(id.dst(), id.dst(), rhs),
@@ -2868,16 +2866,17 @@ fn eval_expr_set_var<'a>(
 
 fn eval_expr_get_field<'a>(
     m: &mut State<'a>,
-    node: Node<'a, ast::GetField>,
-    span: Span,
+    node: Node<ast::GetField>,
     dst: Option<Reg>,
 ) -> Result<Value<'a>> {
+    let span = node.span(m.ast);
     let dst = maybe_reuse_reg(m, span, dst)?;
 
-    let parent = eval_expr_reuse(m, node.parent(), node.parent_span(), dst)?;
+    let parent = eval_expr_reuse(m, node.parent(m.ast), dst)?;
     let parent = value_to_reg_reuse(m, parent, dst)?;
 
-    let idx = str_to_operand(m, node.key().get(), node.key_span(), None)?;
+    let key = node.key(m.ast);
+    let idx = str_to_operand(m, key.get(m.ast), key.span(m.ast), None)?;
     runtime_eval_key(m, dst, parent, idx, span);
 
     free_operand(m, idx);
@@ -2898,25 +2897,28 @@ fn runtime_eval_key<'a>(m: &mut State<'a>, dst: Reg, parent: Reg, idx: Operand, 
 
 fn eval_expr_set_field<'a>(
     m: &mut State<'a>,
-    node: Node<'a, ast::SetField>,
-    span: Span,
+    node: Node<ast::SetField>,
     dst: Option<Reg>,
 ) -> Result<Value<'a>> {
     let _ = dst;
+    let span = node.span(m.ast);
+    let base = node.base(m.ast);
 
-    let parent = eval_expr(m, node.base().parent(), node.base().parent_span())?;
+    let parent = eval_expr(m, base.parent(m.ast))?;
     let parent = value_to_reg(m, parent)?;
 
-    let idx = str_to_operand(m, node.base().key().get(), node.base().key_span(), None)?;
+    let key = base.key(m.ast);
+    let idx = str_to_operand(m, key.get(m.ast), key.span(m.ast), None)?;
 
-    let value = if *node.op() != ast::AssignOp::None {
-        let lhs = fresh_reg(m, node.base_span())?;
+    let op = node.op(m.ast);
+    let value = if op != ast::AssignOp::None {
+        let lhs = fresh_reg(m, base.span(m.ast))?;
         runtime_eval_key(m, lhs, parent, idx, span);
 
-        let rhs = eval_expr(m, node.value(), node.value_span())?;
+        let rhs = eval_expr(m, node.value(m.ast))?;
         let rhs = value_to_operand(m, rhs)?;
 
-        let op = match *node.op() {
+        let op = match op {
             ast::AssignOp::Add => ast::InfixOp::Add,
             ast::AssignOp::Sub => ast::InfixOp::Sub,
             ast::AssignOp::Mul => ast::InfixOp::Mul,
@@ -2929,7 +2931,7 @@ fn eval_expr_set_field<'a>(
 
         lhs
     } else {
-        let value = eval_expr(m, node.value(), node.value_span())?;
+        let value = eval_expr(m, node.value(m.ast))?;
         value_to_reg(m, value)?
     };
 
@@ -2948,16 +2950,16 @@ fn eval_expr_set_field<'a>(
 
 fn eval_expr_get_index<'a>(
     m: &mut State<'a>,
-    node: Node<'a, ast::GetIndex>,
-    span: Span,
+    node: Node<ast::GetIndex>,
     dst: Option<Reg>,
 ) -> Result<Value<'a>> {
+    let span = node.span(m.ast);
     let dst = maybe_reuse_reg(m, span, dst)?;
 
-    let parent = eval_expr_reuse(m, node.parent(), node.parent_span(), dst)?;
+    let parent = eval_expr_reuse(m, node.parent(m.ast), dst)?;
     let parent = value_to_reg_reuse(m, parent, dst)?;
 
-    let idx = eval_idx(m, node.key(), node.key_span())?;
+    let idx = eval_idx(m, node.key(m.ast))?;
     runtime_eval_idx(m, dst, parent, idx, span);
 
     free_idx(m, idx);
@@ -2979,25 +2981,28 @@ fn runtime_eval_idx<'a>(m: &mut State<'a>, dst: Reg, parent: Reg, idx: Idx, span
 
 fn eval_expr_set_index<'a>(
     m: &mut State<'a>,
-    node: Node<'a, ast::SetIndex>,
-    span: Span,
+    node: Node<ast::SetIndex>,
     dst: Option<Reg>,
 ) -> Result<Value<'a>> {
     let _ = dst;
+    let span = node.span(m.ast);
+    let base = node.base(m.ast);
 
-    let parent = eval_expr(m, node.base().parent(), node.base().parent_span())?;
+    let parent = eval_expr(m, base.parent(m.ast))?;
     let parent = value_to_reg(m, parent)?;
 
-    let idx = eval_idx(m, node.base().key(), node.base().key_span())?;
+    let key = base.key(m.ast);
+    let idx = eval_idx(m, key)?;
 
-    let value = if *node.op() != ast::AssignOp::None {
-        let lhs = fresh_reg(m, node.base_span())?;
-        runtime_eval_idx(m, lhs, parent, idx, node.base().key_span());
+    let op = node.op(m.ast);
+    let value = if op != ast::AssignOp::None {
+        let lhs = fresh_reg(m, base.span(m.ast))?;
+        runtime_eval_idx(m, lhs, parent, idx, key.span(m.ast));
 
-        let rhs = eval_expr(m, node.value(), node.value_span())?;
+        let rhs = eval_expr(m, node.value(m.ast))?;
         let rhs = value_to_operand(m, rhs)?;
 
-        let op = match *node.op() {
+        let op = match op {
             ast::AssignOp::Add => ast::InfixOp::Add,
             ast::AssignOp::Sub => ast::InfixOp::Sub,
             ast::AssignOp::Mul => ast::InfixOp::Mul,
@@ -3010,7 +3015,7 @@ fn eval_expr_set_index<'a>(
 
         lhs
     } else {
-        let value = eval_expr(m, node.value(), node.value_span())?;
+        let value = eval_expr(m, node.value(m.ast))?;
         value_to_reg(m, value)?
     };
 
@@ -3043,8 +3048,9 @@ fn free_idx(m: &mut State<'_>, idx: Idx) {
     }
 }
 
-fn eval_idx<'a>(m: &mut State<'a>, idx: Node<'a, ast::Expr>, span: Span) -> Result<Idx> {
-    let idx = eval_expr(m, idx, span)?;
+fn eval_idx<'a>(m: &mut State<'a>, idx: Node<ast::Expr>) -> Result<Idx> {
+    let span = idx.span(m.ast);
+    let idx = eval_expr(m, idx)?;
     let idx = match idx.kind {
         ValueKind::Int(idx) => {
             let idx = int_to_operand(m, idx, span, None)?;
@@ -3071,16 +3077,17 @@ fn eval_idx<'a>(m: &mut State<'a>, idx: Node<'a, ast::Expr>, span: Span) -> Resu
 
 fn prepare_fast_call<'a>(
     m: &mut State<'a>,
-    call: Node<'a, ast::Call>,
+    call: Node<ast::Call>,
     dst: Option<Reg>,
-    span: Span,
     arity: u8,
 ) -> Result<(Reg, ReservedRegRange)> {
     // Fastcall optimization: If the symbol is syntactically a function, then
     // - check arity now, and
     // - call the function by ID, avoiding arity/type checking
 
-    let nargs = call.args().len() as u8;
+    let span = call.span(m.ast);
+    let call_args = call.args(m.ast);
+    let nargs = call_args.len() as u8;
     let (dst, mut args) = match dst {
         // We can use `dst` directly:
         // - If `dst` is top of stack, meaning argument registers can be
@@ -3105,9 +3112,9 @@ fn prepare_fast_call<'a>(
         .into();
     }
 
-    for (i, (value, &span)) in call.args().into_iter().zip(call.args_spans()).enumerate() {
+    for (i, value) in call_args.into_iter().enumerate() {
         let reg = args.get(m, i)?;
-        let value = eval_expr_reuse(m, value, span, reg)?;
+        let value = eval_expr_reuse(m, value, reg)?;
         value_force_reg(m, value, reg)?;
         if !value.is_in(reg) {
             free_value(m, value);
@@ -3120,29 +3127,33 @@ fn prepare_fast_call<'a>(
 // TODO(feat): specialize "method" calls (get prop -> call in a single instruction)
 fn eval_expr_call<'a>(
     m: &mut State<'a>,
-    call: Node<'a, ast::Call>,
-    span: Span,
+    call: Node<ast::Call>,
     dst: Option<Reg>,
 ) -> Result<Value<'a>> {
     // `out+1` is start of args, `out` and args must be contiguous
     // maximum number of args is 100, so they always fit within `u8`
 
-    let out = if let ast::ExprKind::GetVar(node) = call.callee().kind()
+    let span = call.span(m.ast);
+    let callee_node = call.callee(m.ast);
+
+    let out = if let ast::ExprKind::GetVar(node) = callee_node.kind(m.ast)
+        && let name = node.name(m.ast)
         && let Some(Symbol::Function { arity, id, .. }) =
-            m.resolve(node.name().get(), node.name_span())?
+            m.resolve(name.get(m.ast), name.span(m.ast))?
     {
-        let (dst, args) = prepare_fast_call(m, call, dst, span, arity)?;
+        let (dst, args) = prepare_fast_call(m, call, dst, arity)?;
 
         m.emit(asm::fastcall(dst, id), span);
 
         args.free(m);
 
         dst
-    } else if let ast::ExprKind::GetVar(node) = call.callee().kind()
+    } else if let ast::ExprKind::GetVar(node) = callee_node.kind(m.ast)
+        && let name = node.name(m.ast)
         && let Some(Symbol::HostFunction { arity, id, .. }) =
-            m.resolve(node.name().get(), node.name_span())?
+            m.resolve(name.get(m.ast), name.span(m.ast))?
     {
-        let (dst, args) = prepare_fast_call(m, call, dst, span, arity)?;
+        let (dst, args) = prepare_fast_call(m, call, dst, arity)?;
 
         m.emit(asm::hostcall(dst, id), span);
 
@@ -3164,22 +3175,19 @@ fn eval_expr_call<'a>(
             _ => fresh_reg(m, span)?,
         };
 
-        let nargs = call.args().len() as u8;
-        let args_span = Span {
-            start: call.args_spans().first().unwrap_or(&span).start,
-            end: call.args_spans().last().unwrap_or(&span).end,
-        };
+        let call_args = call.args(m.ast);
+        let nargs = call_args.len() as u8;
         let mut args = reserve_reg_range(m, span, nargs)?;
 
         // the reuse here is sound, because if the callee expr is another call,
         // it will check for itself if the `dst` is at top or not.
         // So calls like `v()()` can re-use `dst`, but `v(1)(2)` cannot.
-        let callee = eval_expr_reuse(m, call.callee(), call.callee_span(), dst)?;
+        let callee = eval_expr_reuse(m, callee_node, dst)?;
         let callee = value_to_reg_reuse(m, callee, dst)?;
 
-        for (i, (value, &span)) in call.args().into_iter().zip(call.args_spans()).enumerate() {
+        for (i, value) in call_args.into_iter().enumerate() {
             let reg = args.get(m, i)?;
-            let value = eval_expr_reuse(m, value, span, reg)?;
+            let value = eval_expr_reuse(m, value, reg)?;
             value_force_reg(m, value, reg)?;
             if !value.is_in(reg) {
                 free_value(m, value);
@@ -3203,13 +3211,13 @@ fn eval_expr_call<'a>(
 }
 
 trait ExprInfo {
-    fn needs_contiguous_registers(&self) -> bool;
+    fn needs_contiguous_registers(self, ast: &Ast) -> bool;
 }
 
-impl ExprInfo for Node<'_, ast::Expr> {
-    fn needs_contiguous_registers(&self) -> bool {
-        match self.kind() {
-            ast::ExprKind::Call(node) => !node.args().is_empty(),
+impl ExprInfo for Node<ast::Expr> {
+    fn needs_contiguous_registers(self, ast: &Ast) -> bool {
+        match self.kind(ast) {
+            ast::ExprKind::Call(node) => !node.args(ast).is_empty(),
 
             ast::ExprKind::Return(..)
             | ast::ExprKind::Break(..)
@@ -3242,25 +3250,25 @@ impl ExprInfo for Node<'_, ast::Expr> {
 
 fn eval_expr_infix<'a>(
     m: &mut State<'a>,
-    node: Node<'a, ast::Infix>,
-    span: Span,
+    node: Node<ast::Infix>,
     dst: Option<Reg>,
 ) -> Result<Value<'a>> {
-    let op = *node.op();
+    let op = node.op(m.ast);
 
     if op.is_logical() {
-        return eval_expr_infix_logical(m, node, span, dst);
+        return eval_expr_infix_logical(m, node, dst);
     }
 
     if op.is_comparison() {
-        return eval_expr_infix_comparison(m, node, span, dst);
+        return eval_expr_infix_comparison(m, node, dst);
     }
 
+    let span = node.span(m.ast);
     let dst = maybe_reuse_reg(m, span, dst)?;
 
-    let lhs = eval_expr_reuse(m, node.lhs(), node.lhs_span(), dst)?;
+    let lhs = eval_expr_reuse(m, node.lhs(m.ast), dst)?;
     let (lhs, rhs) = if lhs.is_const() {
-        let rhs = eval_expr(m, node.rhs(), node.rhs_span())?;
+        let rhs = eval_expr(m, node.rhs(m.ast))?;
         if rhs.is_const() {
             return const_eval_expr_infix_arith(op, lhs, rhs, span);
         }
@@ -3272,7 +3280,7 @@ fn eval_expr_infix<'a>(
     } else {
         let lhs = value_to_operand_reuse(m, lhs, dst)?;
 
-        let rhs = eval_expr(m, node.rhs(), node.rhs_span())?;
+        let rhs = eval_expr(m, node.rhs(m.ast))?;
         let rhs = value_to_operand(m, rhs)?;
 
         (lhs, rhs)
@@ -3401,18 +3409,20 @@ fn const_eval_expr_infix_arith<'a>(
 
 fn eval_expr_infix_logical<'a>(
     m: &mut State<'a>,
-    node: Node<'a, ast::Infix>,
-    span: Span,
+    node: Node<ast::Infix>,
     dst: Option<Reg>,
 ) -> Result<Value<'a>> {
+    let span = node.span(m.ast);
     let dst = maybe_reuse_reg(m, span, dst)?;
 
     // TODO(opt): const eval
-    let lhs = eval_expr_reuse(m, node.lhs(), node.lhs_span(), dst)?;
+    let lhs_node = node.lhs(m.ast);
+    let lhs_span = lhs_node.span(m.ast);
+    let lhs = eval_expr_reuse(m, lhs_node, dst)?;
     value_force_reg(m, lhs, dst)?;
 
     use ast::InfixOp as Op;
-    match *node.op() {
+    match node.op(m.ast) {
         Op::And => {
             let mut exit = ForwardLabel::new(m.buf);
 
@@ -3422,12 +3432,12 @@ fn eval_expr_infix_logical<'a>(
                 dst = rhs
             */
 
-            m.emit(asm::istrue(dst), node.lhs_span());
+            m.emit(asm::istrue(dst), lhs_span);
             emit_forward_jmp(m, span, &mut exit);
 
             // NOTE: if `lhs` is true, then the value is discarded,
             // so the `dst` register can be reused.
-            let rhs = eval_expr_reuse(m, node.rhs(), node.rhs_span(), dst)?;
+            let rhs = eval_expr_reuse(m, node.rhs(m.ast), dst)?;
             value_force_reg(m, rhs, dst)?;
 
             exit.bind(f!(m))?;
@@ -3445,12 +3455,12 @@ fn eval_expr_infix_logical<'a>(
                 dst = rhs
             */
 
-            m.emit(asm::isfalse(dst), node.lhs_span());
+            m.emit(asm::isfalse(dst), lhs_span);
             emit_forward_jmp(m, span, &mut exit);
 
             // NOTE: if `lhs` is false, then the value is discarded,
             // so the `dst` register can be reused.
-            let rhs = eval_expr_reuse(m, node.rhs(), node.rhs_span(), dst)?;
+            let rhs = eval_expr_reuse(m, node.rhs(m.ast), dst)?;
             value_force_reg(m, rhs, dst)?;
 
             exit.bind(f!(m))?;
@@ -3471,17 +3481,17 @@ fn eval_expr_infix_logical<'a>(
 
 fn eval_expr_infix_comparison<'a>(
     m: &mut State<'a>,
-    node: Node<'a, ast::Infix>,
-    span: Span,
+    node: Node<ast::Infix>,
     dst: Option<Reg>,
 ) -> Result<Value<'a>> {
-    let op = *node.op();
+    let op = node.op(m.ast);
+    let span = node.span(m.ast);
 
     let dst = maybe_reuse_reg(m, span, dst)?;
 
-    let lhs = eval_expr_reuse(m, node.lhs(), node.lhs_span(), dst)?;
+    let lhs = eval_expr_reuse(m, node.lhs(m.ast), dst)?;
     let (lhs, rhs) = if lhs.is_const() {
-        let rhs = eval_expr(m, node.rhs(), node.rhs_span())?;
+        let rhs = eval_expr(m, node.rhs(m.ast))?;
         if rhs.is_const() {
             return const_eval_expr_infix_comparison(op, lhs, rhs, span);
         }
@@ -3493,7 +3503,7 @@ fn eval_expr_infix_comparison<'a>(
     } else {
         let lhs = value_to_reg_reuse(m, lhs, dst)?;
 
-        let rhs = eval_expr(m, node.rhs(), node.rhs_span())?;
+        let rhs = eval_expr(m, node.rhs(m.ast))?;
         let rhs = value_to_reg(m, rhs)?;
 
         (lhs, rhs)
@@ -3592,19 +3602,20 @@ fn const_eval_expr_infix_comparison<'a>(
 
 fn eval_expr_prefix<'a>(
     m: &mut State<'a>,
-    node: Node<'a, ast::Prefix>,
-    span: Span,
+    node: Node<ast::Prefix>,
     dst: Option<Reg>,
 ) -> Result<Value<'a>> {
+    let span = node.span(m.ast);
     let dst = maybe_reuse_reg(m, span, dst)?;
-    let rhs = eval_expr_reuse(m, node.rhs(), node.rhs_span(), dst)?;
+    let rhs = eval_expr_reuse(m, node.rhs(m.ast), dst)?;
+    let op = node.op(m.ast);
 
     let result = if rhs.is_const() {
-        const_eval_expr_prefix(*node.op(), rhs, span)?
+        const_eval_expr_prefix(op, rhs, span)?
     } else {
         let rhs = value_to_reg_reuse(m, rhs, dst)?;
 
-        let insn = match *node.op() {
+        let insn = match op {
             ast::PrefixOp::Minus => asm::unm(dst, rhs),
 
             ast::PrefixOp::Not => asm::not(dst, rhs),
@@ -3663,31 +3674,28 @@ fn const_eval_expr_prefix<'a>(op: ast::PrefixOp, rhs: Value<'a>, span: Span) -> 
 
 fn eval_expr_list<'a>(
     m: &mut State<'a>,
-    node: Node<'a, ast::List>,
-    span: Span,
+    node: Node<ast::List>,
     dst: Option<Reg>,
 ) -> Result<Value<'a>> {
     // TODO(opt): constant array
 
+    let span = node.span(m.ast);
     let dst = maybe_reuse_reg(m, span, dst)?;
 
-    let cap = node.items().len().min(u16::MAX as usize) as u16;
+    let items = node.items(m.ast);
+    let cap = items.len().min(u16::MAX as usize) as u16;
     let cap = unsafe { Imm16::new_unchecked(cap) };
     m.emit(asm::llist(dst, cap), span);
 
-    for (idx, (item, &span)) in node
-        .items()
-        .into_iter()
-        .zip(node.items_spans().iter())
-        .enumerate()
-    {
-        let value = eval_expr(m, item, span)?;
+    for (idx, item) in items.into_iter().enumerate() {
+        let item_span = item.span(m.ast);
+        let value = eval_expr(m, item)?;
         let value = value_to_reg(m, value)?;
 
-        let idx = value_to_operand(m, Value::int(idx as i64, span))?;
+        let idx = value_to_operand(m, Value::int(idx as i64, item_span))?;
         match idx {
-            Operand::Reg(idx) => m.emit(asm::sidx(dst, idx, value), span),
-            Operand::Const(idx) => m.emit(asm::sidxn(dst, idx, value), span),
+            Operand::Reg(idx) => m.emit(asm::sidx(dst, idx, value), item_span),
+            Operand::Const(idx) => m.emit(asm::sidxn(dst, idx, value), item_span),
         };
 
         free_operand(m, idx);
@@ -3699,28 +3707,31 @@ fn eval_expr_list<'a>(
 
 fn eval_expr_table<'a>(
     m: &mut State<'a>,
-    node: Node<'a, ast::Table>,
-    span: Span,
+    node: Node<ast::Table>,
     dst: Option<Reg>,
 ) -> Result<Value<'a>> {
     // TODO(opt): constant object
 
+    let span = node.span(m.ast);
     let dst = maybe_reuse_reg(m, span, dst)?;
 
-    let cap = node.entries().len().min(u16::MAX as usize) as u16;
+    let entries = node.entries(m.ast);
+    let cap = entries.len().min(u16::MAX as usize) as u16;
     let cap = unsafe { Imm16::new_unchecked(cap) };
     m.emit(asm::ltable(dst, cap), span);
 
-    for (entry, &span) in node.entries().into_iter().zip(node.entries_spans().iter()) {
-        let key = entry.key().get();
+    for entry in entries {
+        let entry_span = entry.span(m.ast);
+        let key_node = entry.key(m.ast);
+        let key = key_node.get(m.ast);
 
-        let value = eval_expr(m, entry.value(), entry.value_span())?;
+        let value = eval_expr(m, entry.value(m.ast))?;
         let value = value_to_reg(m, value)?;
 
-        let key = value_to_operand(m, Value::str(key, entry.key_span()))?;
+        let key = value_to_operand(m, Value::str(key, key_node.span(m.ast)))?;
         match key {
-            Operand::Reg(key) => m.emit(asm::skey(dst, key, value), span),
-            Operand::Const(key) => m.emit(asm::skeyc(dst, key, value), span),
+            Operand::Reg(key) => m.emit(asm::skey(dst, key, value), entry_span),
+            Operand::Const(key) => m.emit(asm::skeyc(dst, key, value), entry_span),
         };
 
         free_operand(m, key);
@@ -3730,52 +3741,66 @@ fn eval_expr_table<'a>(
     Ok(Value::dynamic(dst, span))
 }
 
-enum IntExpr<'a> {
-    I32(Node<'a, ast::Int32>),
-    I64(Node<'a, ast::Int64>),
+enum IntExpr {
+    I32(Node<ast::Int32>),
+    I64(Node<ast::Int64>),
 }
 
-impl<'a> IntExpr<'a> {
-    fn value(&self) -> i64 {
-        match self {
-            IntExpr::I32(node) => (*node.value()) as i64,
-            IntExpr::I64(node) => *node.get(),
+impl IntExpr {
+    fn value(&self, ast: &Ast) -> i64 {
+        match *self {
+            IntExpr::I32(node) => node.value(ast) as i64,
+            IntExpr::I64(node) => *node.get(ast),
+        }
+    }
+
+    fn span(&self, ast: &Ast) -> Span {
+        match *self {
+            IntExpr::I32(node) => node.span(ast),
+            IntExpr::I64(node) => node.span(ast),
         }
     }
 }
 
-fn eval_expr_int<'a>(m: &mut State<'a>, int: IntExpr<'a>, span: Span) -> Value<'a> {
-    Value::int(int.value(), span)
+fn eval_expr_int<'a>(m: &mut State<'a>, int: IntExpr) -> Value<'a> {
+    Value::int(int.value(m.ast), int.span(m.ast))
 }
 
-enum FloatExpr<'a> {
-    F32(Node<'a, ast::Float32>),
-    F64(Node<'a, ast::Float64>),
+enum FloatExpr {
+    F32(Node<ast::Float32>),
+    F64(Node<ast::Float64>),
 }
 
-impl<'a> FloatExpr<'a> {
-    fn value(&self) -> f64n {
-        match self {
-            FloatExpr::F32(node) => f64n::new(*node.value() as f64),
-            FloatExpr::F64(node) => *node.get(),
+impl FloatExpr {
+    fn value(&self, ast: &Ast) -> f64n {
+        match *self {
+            FloatExpr::F32(node) => f64n::new(node.value(ast) as f64),
+            FloatExpr::F64(node) => *node.get(ast),
+        }
+    }
+
+    fn span(&self, ast: &Ast) -> Span {
+        match *self {
+            FloatExpr::F32(node) => node.span(ast),
+            FloatExpr::F64(node) => node.span(ast),
         }
     }
 }
 
-fn eval_expr_float<'a>(m: &mut State<'a>, float: FloatExpr<'a>, span: Span) -> Value<'a> {
-    Value::float(float.value(), span)
+fn eval_expr_float<'a>(m: &mut State<'a>, float: FloatExpr) -> Value<'a> {
+    Value::float(float.value(m.ast), float.span(m.ast))
 }
 
-fn eval_expr_bool<'a>(m: &mut State, bool: Node<'a, ast::Bool>, span: Span) -> Value<'a> {
-    Value::bool(*bool.value(), span)
+fn eval_expr_bool<'a>(m: &mut State<'a>, bool: Node<ast::Bool>) -> Value<'a> {
+    Value::bool(bool.value(m.ast), bool.span(m.ast))
 }
 
-fn eval_expr_str<'a>(m: &mut State<'a>, str: Node<'a, ast::Str>, span: Span) -> Value<'a> {
-    Value::str(str.get(), span)
+fn eval_expr_str<'a>(m: &mut State<'a>, str: Node<ast::Str>) -> Value<'a> {
+    Value::str(str.get(m.ast), str.span(m.ast))
 }
 
-fn eval_expr_nil<'a>(m: &mut State<'a>, nil: Node<'a, ast::Nil>, span: Span) -> Value<'a> {
-    Value::nil(span)
+fn eval_expr_nil<'a>(m: &mut State<'a>, nil: Node<ast::Nil>) -> Value<'a> {
+    Value::nil(nil.span(m.ast))
 }
 
 #[derive(Debug, Clone, Copy)]

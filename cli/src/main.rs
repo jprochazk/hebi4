@@ -109,8 +109,8 @@ fn disassemble_string(code: &str, opts: EmitOptions) {
 fn print_ast_string(code: &str) {
     match hebi4::parse(code) {
         Ok(ast) => BufferedStdout::with(|o| {
-            for node in ast.root().body() {
-                writeln!(o, "{node:#?}").unwrap();
+            for node in ast.root().body(&ast) {
+                writeln!(o, "{:#?}", node.debug(&ast)).unwrap();
             }
         }),
         Err(err) => {

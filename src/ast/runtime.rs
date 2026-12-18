@@ -219,109 +219,139 @@ pub trait Pack {
     fn pack(self, ast: &mut Ast) -> Self::Node;
 }
 
-pub struct Node<'a, T: PackedNode> {
-    pub(super) ast: &'a Ast,
-    pub(super) node: T,
+pub struct Node<T> {
+    index: u32,
+    _type: PhantomData<fn() -> T>,
 }
 
-impl<'a, T: PackedNode> Clone for Node<'a, T> {
-    fn clone(&self) -> Self {
-        Node {
-            ast: self.ast,
-            node: self.node,
+impl<T> Node<T> {
+    #[inline]
+    pub(crate) fn new(index: u32) -> Self {
+        Self {
+            index,
+            _type: PhantomData,
         }
     }
-}
 
-impl<'a, T: PackedNode> Copy for Node<'a, T> {}
-
-impl<'a, T: PackedNode> std::ops::Deref for Node<'a, T> {
-    type Target = T;
-
-    fn deref(&self) -> &Self::Target {
-        &self.node
-    }
-}
-
-#[derive(Clone, Copy)]
-pub struct ValueNode<'a, T> {
-    pub(super) ast: &'a Ast,
-    pub(super) value: T,
-}
-
-impl<'a, T> std::ops::Deref for ValueNode<'a, T> {
-    type Target = T;
-
-    fn deref(&self) -> &Self::Target {
-        &self.value
-    }
-}
-
-pub struct NodeList<'a, T> {
-    pub(super) ast: &'a Ast,
-    pub(super) first_node_index: usize,
-    pub(super) len: usize,
-    pub(super) _type: PhantomData<&'a [T]>,
-}
-
-impl<'a, T: PackedNode> NodeList<'a, T> {
     #[inline]
-    pub fn empty(ast: &'a Ast) -> Self {
-        NodeList {
-            ast,
-            first_node_index: 0,
+    pub fn index(self) -> usize {
+        self.index as usize
+    }
+
+    #[inline]
+    pub fn span(self, ast: &Ast) -> Span {
+        ast.spans[self.index as usize]
+    }
+
+    #[inline]
+    pub fn debug<'a>(self, ast: &'a Ast) -> DebugNodeWrapper<'a, T>
+    where
+        Node<T>: DebugNode,
+    {
+        DebugNodeWrapper { ast, node: self }
+    }
+
+    #[inline]
+    pub(crate) fn packed(self, ast: &Ast) -> Packed {
+        ast.nodes[self.index as usize]
+    }
+}
+
+impl<T> Clone for Node<T> {
+    #[inline]
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<T> Copy for Node<T> {}
+
+impl<T> PartialEq for Node<T> {
+    #[inline]
+    fn eq(&self, other: &Self) -> bool {
+        self.index == other.index
+    }
+}
+
+impl<T> Eq for Node<T> {}
+
+impl<T> PartialOrd for Node<T> {
+    #[inline]
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl<T> Ord for Node<T> {
+    #[inline]
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.index.cmp(&other.index)
+    }
+}
+
+impl<T> std::hash::Hash for Node<T> {
+    #[inline]
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.index.hash(state);
+    }
+}
+
+impl<T> std::fmt::Debug for Node<T> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("Node").field(&self.index).finish()
+    }
+}
+
+pub struct NodeList<T> {
+    pub(super) start: u32,
+    pub(super) len: u32,
+    pub(super) _type: PhantomData<fn() -> T>,
+}
+
+impl<T> NodeList<T> {
+    #[inline]
+    pub const fn empty() -> Self {
+        Self {
+            start: 0,
             len: 0,
             _type: PhantomData,
         }
     }
 
     #[inline]
-    pub fn len(&self) -> usize {
-        self.len
+    pub fn len(self) -> usize {
+        self.len as usize
     }
 
     #[inline]
-    pub fn is_empty(&self) -> bool {
+    pub fn is_empty(self) -> bool {
         self.len == 0
     }
 
     #[inline]
-    pub fn get(&self, index: usize) -> Option<Node<'a, T>> {
-        if index >= self.len {
+    pub fn get(self, index: usize) -> Option<Node<T>> {
+        if index >= self.len as usize {
             return None;
         }
 
-        Some(Node {
-            ast: self.ast,
-            node: T::from_packed(self.ast.nodes[self.first_node_index + index]),
-        })
+        Some(Node::new(self.start + index as u32))
     }
 
     #[inline]
-    pub fn get_span(&self, index: usize) -> Option<Span> {
-        if index >= self.len {
-            return None;
-        }
-
-        Some(self.ast.spans[self.first_node_index + index])
-    }
-
-    #[inline]
-    pub fn slice(&self, range: std::ops::Range<usize>) -> NodeList<'a, T> {
-        if range.start >= range.end || range.end > self.len {
-            return NodeList::empty(self.ast);
+    pub fn slice(self, range: std::ops::Range<usize>) -> NodeList<T> {
+        if range.start >= range.end || range.end > self.len as usize {
+            return NodeList::empty();
         }
 
         NodeList {
-            ast: self.ast,
-            first_node_index: self.first_node_index + range.start,
-            len: range.end - range.start,
+            start: self.start + range.start as u32,
+            len: (range.end - range.start) as u32,
             _type: PhantomData,
         }
     }
 
     #[inline]
-    pub fn last(&self) -> Option<Node<'a, T>> {
+    pub fn last(self) -> Option<Node<T>> {
         if self.is_empty() {
             return None;
         }
@@ -330,80 +360,99 @@ impl<'a, T: PackedNode> NodeList<'a, T> {
     }
 
     #[inline]
-    pub fn iter(&self) -> NodeListIter<'a, T> {
+    pub fn iter(self) -> NodeListIter<T> {
         NodeListIter {
-            list: *self,
-            front: 0,
-            back: self.len,
+            front: self.start,
+            back: self.start + self.len,
+            _type: PhantomData,
         }
     }
 }
 
-impl<'a, T: PackedNode> Clone for NodeList<'a, T> {
+impl<T> Clone for NodeList<T> {
+    #[inline]
     fn clone(&self) -> Self {
         *self
     }
 }
 
-impl<'a, T: PackedNode> Copy for NodeList<'a, T> {}
+impl<T> Copy for NodeList<T> {}
 
-impl<'a, T: PackedNode> IntoIterator for NodeList<'a, T> {
-    type Item = Node<'a, T>;
+impl<T> PartialEq for NodeList<T> {
+    #[inline]
+    fn eq(&self, other: &Self) -> bool {
+        self.start == other.start && self.len == other.len
+    }
+}
 
-    type IntoIter = NodeListIter<'a, T>;
+impl<T> Eq for NodeList<T> {}
 
+impl<T> std::hash::Hash for NodeList<T> {
+    #[inline]
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.start.hash(state);
+        self.len.hash(state);
+    }
+}
+
+impl<T> IntoIterator for NodeList<T> {
+    type Item = Node<T>;
+    type IntoIter = NodeListIter<T>;
+
+    #[inline]
     fn into_iter(self) -> Self::IntoIter {
         self.iter()
     }
 }
 
-pub struct NodeListIter<'a, T> {
-    list: NodeList<'a, T>,
-    front: usize,
-    back: usize,
+pub struct NodeListIter<T> {
+    front: u32,
+    back: u32,
+    _type: PhantomData<fn() -> T>,
 }
 
-impl<'a, T: PackedNode> Iterator for NodeListIter<'a, T> {
-    type Item = Node<'a, T>;
+impl<T> Iterator for NodeListIter<T> {
+    type Item = Node<T>;
 
     #[inline]
     fn next(&mut self) -> Option<Self::Item> {
         if self.front == self.back {
             return None;
         }
-        let node = self.list.get(self.front)?;
+        let index = self.front;
         self.front += 1;
-        Some(node)
+        Some(Node::new(index))
     }
 
     #[inline]
     fn size_hint(&self) -> (usize, Option<usize>) {
-        let remaining = self.back - self.front;
+        let remaining = (self.back - self.front) as usize;
         (remaining, Some(remaining))
     }
 }
 
-impl<'a, T: PackedNode> DoubleEndedIterator for NodeListIter<'a, T> {
+impl<T> DoubleEndedIterator for NodeListIter<T> {
     #[inline]
     fn next_back(&mut self) -> Option<Self::Item> {
         if self.front == self.back {
             return None;
         }
         self.back -= 1;
-        self.list.get(self.back)
+        Some(Node::new(self.back))
     }
 }
 
-impl<'a, T: PackedNode> ExactSizeIterator for NodeListIter<'a, T> {}
+impl<T> ExactSizeIterator for NodeListIter<T> {}
 
-impl<'a, T: PackedNode> std::iter::FusedIterator for NodeListIter<'a, T> {}
+impl<T> std::iter::FusedIterator for NodeListIter<T> {}
 
-impl<'a, T: PackedNode> Clone for NodeListIter<'a, T> {
+impl<T> Clone for NodeListIter<T> {
+    #[inline]
     fn clone(&self) -> Self {
-        NodeListIter {
-            list: self.list,
+        Self {
             front: self.front,
             back: self.back,
+            _type: PhantomData,
         }
     }
 }
@@ -465,29 +514,59 @@ impl<T: PackedNode> Opt<T> {
     }
 }
 
-impl<'a, T: PackedNode> Node<'a, Opt<T>> {
-    #[inline]
-    pub fn as_option(&self) -> Option<Node<'a, T>> {
-        self.node.as_option().map(|node| Node {
-            ast: self.ast,
-            node,
-        })
-    }
+pub trait DebugNode {
+    fn fmt_node(self, ast: &Ast, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result;
 }
 
-impl<'a, T: PackedNode> std::fmt::Debug for Node<'a, Opt<T>>
+pub struct DebugNodeWrapper<'a, T> {
+    pub(crate) ast: &'a Ast,
+    pub(crate) node: Node<T>,
+}
+
+impl<T> std::fmt::Debug for DebugNodeWrapper<'_, T>
 where
-    Node<'a, T>: std::fmt::Debug,
+    Node<T>: DebugNode,
 {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        std::fmt::Debug::fmt(&self.as_option(), f)
+        self.node.fmt_node(self.ast, f)
     }
 }
 
-pub(crate) struct DebugIter<T>(pub(crate) T);
+pub(crate) struct DebugOpt<'a, T>(pub(crate) &'a Ast, pub(crate) Option<Node<T>>);
 
-impl<T: Clone + Iterator<Item = I>, I: std::fmt::Debug> std::fmt::Debug for DebugIter<T> {
+impl<T> std::fmt::Debug for DebugOpt<'_, T>
+where
+    Node<T>: DebugNode,
+{
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_list().entries(self.0.clone()).finish()
+        match self.1 {
+            Some(node) => f.debug_tuple("Some").field(&node.debug(self.0)).finish(),
+            None => write!(f, "None"),
+        }
+    }
+}
+
+pub(crate) struct DebugList<'a, T>(pub(crate) &'a Ast, pub(crate) NodeList<T>);
+
+impl<T> std::fmt::Debug for DebugList<'_, T>
+where
+    Node<T>: DebugNode,
+{
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_list()
+            .entries(self.1.iter().map(|node| node.debug(self.0)))
+            .finish()
+    }
+}
+
+pub(crate) trait DebugInline {
+    fn fmt_inline(self, ast: &Ast, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result;
+}
+
+pub(crate) struct DebugInlineWrapper<'a, T>(pub(crate) &'a Ast, pub(crate) T);
+
+impl<T: DebugInline + Copy> std::fmt::Debug for DebugInlineWrapper<'_, T> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.1.fmt_inline(self.0, f)
     }
 }

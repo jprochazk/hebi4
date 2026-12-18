@@ -7,11 +7,11 @@
 use std::marker::PhantomData;
 
 use super::{
-    AssignOp, Ast, DebugIter, FloatId, FromU56, IdentId, InfixOp, IntId, IntoU56, Node,
-    NodeCastError, NodeList, Opt, Pack, Packed, PackedNode, PrefixOp, RangeKind, StrId, ValueNode,
-    u24, u56,
+    AssignOp, Ast, DebugInlineWrapper, DebugList, DebugNode, DebugOpt, FloatId, FromU56, IdentId,
+    InfixOp, IntId, IntoU56, Node, NodeCastError, NodeList, Opt, Pack, Packed, PackedNode,
+    PrefixOp, RangeKind, StrId, u24, u56,
 };
-use crate::span::{Span, Spanned};
+use crate::span::Spanned;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[repr(u8)]
@@ -107,197 +107,97 @@ impl NodeKind {
     }
 }
 
+#[derive(Clone, Copy)]
 #[repr(u8)]
-pub enum StmtKind<'a> {
-    Var(Node<'a, Var>) = NodeKind::Var as u8,
-    Loop(Node<'a, Loop>) = NodeKind::Loop as u8,
-    While(Node<'a, While>) = NodeKind::While as u8,
-    ForIn(Node<'a, ForIn>) = NodeKind::ForIn as u8,
-    FuncDecl(Node<'a, FuncDecl>) = NodeKind::FuncDecl as u8,
-    Import(Node<'a, Import>) = NodeKind::Import as u8,
-    ImportBare(Node<'a, ImportBare>) = NodeKind::ImportBare as u8,
-    StmtExpr(Node<'a, StmtExpr>) = NodeKind::StmtExpr as u8,
+pub enum StmtKind {
+    Var(Node<Var>) = NodeKind::Var as u8,
+    Loop(Node<Loop>) = NodeKind::Loop as u8,
+    While(Node<While>) = NodeKind::While as u8,
+    ForIn(Node<ForIn>) = NodeKind::ForIn as u8,
+    FuncDecl(Node<FuncDecl>) = NodeKind::FuncDecl as u8,
+    Import(Node<Import>) = NodeKind::Import as u8,
+    ImportBare(Node<ImportBare>) = NodeKind::ImportBare as u8,
+    StmtExpr(Node<StmtExpr>) = NodeKind::StmtExpr as u8,
 }
 
-impl<'a> Node<'a, Stmt> {
+impl Node<Stmt> {
     #[inline]
-    pub fn kind(&self) -> StmtKind<'a> {
-        match self.node.0.kind() {
-            NodeKind::Var => StmtKind::Var(Node {
-                ast: self.ast,
-                node: Var::from_packed(self.node.0),
-            }),
-            NodeKind::Loop => StmtKind::Loop(Node {
-                ast: self.ast,
-                node: Loop::from_packed(self.node.0),
-            }),
-            NodeKind::While => StmtKind::While(Node {
-                ast: self.ast,
-                node: While::from_packed(self.node.0),
-            }),
-            NodeKind::ForIn => StmtKind::ForIn(Node {
-                ast: self.ast,
-                node: ForIn::from_packed(self.node.0),
-            }),
-            NodeKind::FuncDecl => StmtKind::FuncDecl(Node {
-                ast: self.ast,
-                node: FuncDecl::from_packed(self.node.0),
-            }),
-            NodeKind::Import => StmtKind::Import(Node {
-                ast: self.ast,
-                node: Import::from_packed(self.node.0),
-            }),
-            NodeKind::ImportBare => StmtKind::ImportBare(Node {
-                ast: self.ast,
-                node: ImportBare::from_packed(self.node.0),
-            }),
-            NodeKind::StmtExpr => StmtKind::StmtExpr(Node {
-                ast: self.ast,
-                node: StmtExpr::from_packed(self.node.0),
-            }),
+    pub fn kind(self, ast: &Ast) -> StmtKind {
+        match self.packed(ast).kind() {
+            NodeKind::Var => StmtKind::Var(Node::new(self.index() as u32)),
+            NodeKind::Loop => StmtKind::Loop(Node::new(self.index() as u32)),
+            NodeKind::While => StmtKind::While(Node::new(self.index() as u32)),
+            NodeKind::ForIn => StmtKind::ForIn(Node::new(self.index() as u32)),
+            NodeKind::FuncDecl => StmtKind::FuncDecl(Node::new(self.index() as u32)),
+            NodeKind::Import => StmtKind::Import(Node::new(self.index() as u32)),
+            NodeKind::ImportBare => StmtKind::ImportBare(Node::new(self.index() as u32)),
+            NodeKind::StmtExpr => StmtKind::StmtExpr(Node::new(self.index() as u32)),
             other => unreachable!("invalid {} kind: {other:?}", stringify!(Stmt)),
         }
     }
 }
 
+#[derive(Clone, Copy)]
 #[repr(u8)]
-pub enum ExprKind<'a> {
-    Range(Node<'a, Range>) = NodeKind::Range as u8,
-    Return(Node<'a, Return>) = NodeKind::Return as u8,
-    Break(Node<'a, Break>) = NodeKind::Break as u8,
-    Continue(Node<'a, Continue>) = NodeKind::Continue as u8,
-    IfSimple(Node<'a, IfSimple>) = NodeKind::IfSimple as u8,
-    IfMulti(Node<'a, IfMulti>) = NodeKind::IfMulti as u8,
-    Block(Node<'a, Block>) = NodeKind::Block as u8,
-    FuncAnon(Node<'a, FuncAnon>) = NodeKind::FuncAnon as u8,
-    GetVar(Node<'a, GetVar>) = NodeKind::GetVar as u8,
-    SetVar(Node<'a, SetVar>) = NodeKind::SetVar as u8,
-    GetField(Node<'a, GetField>) = NodeKind::GetField as u8,
-    SetField(Node<'a, SetField>) = NodeKind::SetField as u8,
-    GetIndex(Node<'a, GetIndex>) = NodeKind::GetIndex as u8,
-    SetIndex(Node<'a, SetIndex>) = NodeKind::SetIndex as u8,
-    Call(Node<'a, Call>) = NodeKind::Call as u8,
-    Infix(Node<'a, Infix>) = NodeKind::Infix as u8,
-    Prefix(Node<'a, Prefix>) = NodeKind::Prefix as u8,
-    List(Node<'a, List>) = NodeKind::List as u8,
-    Table(Node<'a, Table>) = NodeKind::Table as u8,
-    Int32(Node<'a, Int32>) = NodeKind::Int32 as u8,
-    Int64(Node<'a, Int64>) = NodeKind::Int64 as u8,
-    Float32(Node<'a, Float32>) = NodeKind::Float32 as u8,
-    Float64(Node<'a, Float64>) = NodeKind::Float64 as u8,
-    Bool(Node<'a, Bool>) = NodeKind::Bool as u8,
-    Str(Node<'a, Str>) = NodeKind::Str as u8,
-    Nil(Node<'a, Nil>) = NodeKind::Nil as u8,
+pub enum ExprKind {
+    Range(Node<Range>) = NodeKind::Range as u8,
+    Return(Node<Return>) = NodeKind::Return as u8,
+    Break(Node<Break>) = NodeKind::Break as u8,
+    Continue(Node<Continue>) = NodeKind::Continue as u8,
+    IfSimple(Node<IfSimple>) = NodeKind::IfSimple as u8,
+    IfMulti(Node<IfMulti>) = NodeKind::IfMulti as u8,
+    Block(Node<Block>) = NodeKind::Block as u8,
+    FuncAnon(Node<FuncAnon>) = NodeKind::FuncAnon as u8,
+    GetVar(Node<GetVar>) = NodeKind::GetVar as u8,
+    SetVar(Node<SetVar>) = NodeKind::SetVar as u8,
+    GetField(Node<GetField>) = NodeKind::GetField as u8,
+    SetField(Node<SetField>) = NodeKind::SetField as u8,
+    GetIndex(Node<GetIndex>) = NodeKind::GetIndex as u8,
+    SetIndex(Node<SetIndex>) = NodeKind::SetIndex as u8,
+    Call(Node<Call>) = NodeKind::Call as u8,
+    Infix(Node<Infix>) = NodeKind::Infix as u8,
+    Prefix(Node<Prefix>) = NodeKind::Prefix as u8,
+    List(Node<List>) = NodeKind::List as u8,
+    Table(Node<Table>) = NodeKind::Table as u8,
+    Int32(Node<Int32>) = NodeKind::Int32 as u8,
+    Int64(Node<Int64>) = NodeKind::Int64 as u8,
+    Float32(Node<Float32>) = NodeKind::Float32 as u8,
+    Float64(Node<Float64>) = NodeKind::Float64 as u8,
+    Bool(Node<Bool>) = NodeKind::Bool as u8,
+    Str(Node<Str>) = NodeKind::Str as u8,
+    Nil(Node<Nil>) = NodeKind::Nil as u8,
 }
 
-impl<'a> Node<'a, Expr> {
+impl Node<Expr> {
     #[inline]
-    pub fn kind(&self) -> ExprKind<'a> {
-        match self.node.0.kind() {
-            NodeKind::Range => ExprKind::Range(Node {
-                ast: self.ast,
-                node: Range::from_packed(self.node.0),
-            }),
-            NodeKind::Return => ExprKind::Return(Node {
-                ast: self.ast,
-                node: Return::from_packed(self.node.0),
-            }),
-            NodeKind::Break => ExprKind::Break(Node {
-                ast: self.ast,
-                node: Break::from_packed(self.node.0),
-            }),
-            NodeKind::Continue => ExprKind::Continue(Node {
-                ast: self.ast,
-                node: Continue::from_packed(self.node.0),
-            }),
-            NodeKind::IfSimple => ExprKind::IfSimple(Node {
-                ast: self.ast,
-                node: IfSimple::from_packed(self.node.0),
-            }),
-            NodeKind::IfMulti => ExprKind::IfMulti(Node {
-                ast: self.ast,
-                node: IfMulti::from_packed(self.node.0),
-            }),
-            NodeKind::Block => ExprKind::Block(Node {
-                ast: self.ast,
-                node: Block::from_packed(self.node.0),
-            }),
-            NodeKind::FuncAnon => ExprKind::FuncAnon(Node {
-                ast: self.ast,
-                node: FuncAnon::from_packed(self.node.0),
-            }),
-            NodeKind::GetVar => ExprKind::GetVar(Node {
-                ast: self.ast,
-                node: GetVar::from_packed(self.node.0),
-            }),
-            NodeKind::SetVar => ExprKind::SetVar(Node {
-                ast: self.ast,
-                node: SetVar::from_packed(self.node.0),
-            }),
-            NodeKind::GetField => ExprKind::GetField(Node {
-                ast: self.ast,
-                node: GetField::from_packed(self.node.0),
-            }),
-            NodeKind::SetField => ExprKind::SetField(Node {
-                ast: self.ast,
-                node: SetField::from_packed(self.node.0),
-            }),
-            NodeKind::GetIndex => ExprKind::GetIndex(Node {
-                ast: self.ast,
-                node: GetIndex::from_packed(self.node.0),
-            }),
-            NodeKind::SetIndex => ExprKind::SetIndex(Node {
-                ast: self.ast,
-                node: SetIndex::from_packed(self.node.0),
-            }),
-            NodeKind::Call => ExprKind::Call(Node {
-                ast: self.ast,
-                node: Call::from_packed(self.node.0),
-            }),
-            NodeKind::Infix => ExprKind::Infix(Node {
-                ast: self.ast,
-                node: Infix::from_packed(self.node.0),
-            }),
-            NodeKind::Prefix => ExprKind::Prefix(Node {
-                ast: self.ast,
-                node: Prefix::from_packed(self.node.0),
-            }),
-            NodeKind::List => ExprKind::List(Node {
-                ast: self.ast,
-                node: List::from_packed(self.node.0),
-            }),
-            NodeKind::Table => ExprKind::Table(Node {
-                ast: self.ast,
-                node: Table::from_packed(self.node.0),
-            }),
-            NodeKind::Int32 => ExprKind::Int32(Node {
-                ast: self.ast,
-                node: Int32::from_packed(self.node.0),
-            }),
-            NodeKind::Int64 => ExprKind::Int64(Node {
-                ast: self.ast,
-                node: Int64::from_packed(self.node.0),
-            }),
-            NodeKind::Float32 => ExprKind::Float32(Node {
-                ast: self.ast,
-                node: Float32::from_packed(self.node.0),
-            }),
-            NodeKind::Float64 => ExprKind::Float64(Node {
-                ast: self.ast,
-                node: Float64::from_packed(self.node.0),
-            }),
-            NodeKind::Bool => ExprKind::Bool(Node {
-                ast: self.ast,
-                node: Bool::from_packed(self.node.0),
-            }),
-            NodeKind::Str => ExprKind::Str(Node {
-                ast: self.ast,
-                node: Str::from_packed(self.node.0),
-            }),
-            NodeKind::Nil => ExprKind::Nil(Node {
-                ast: self.ast,
-                node: Nil::from_packed(self.node.0),
-            }),
+    pub fn kind(self, ast: &Ast) -> ExprKind {
+        match self.packed(ast).kind() {
+            NodeKind::Range => ExprKind::Range(Node::new(self.index() as u32)),
+            NodeKind::Return => ExprKind::Return(Node::new(self.index() as u32)),
+            NodeKind::Break => ExprKind::Break(Node::new(self.index() as u32)),
+            NodeKind::Continue => ExprKind::Continue(Node::new(self.index() as u32)),
+            NodeKind::IfSimple => ExprKind::IfSimple(Node::new(self.index() as u32)),
+            NodeKind::IfMulti => ExprKind::IfMulti(Node::new(self.index() as u32)),
+            NodeKind::Block => ExprKind::Block(Node::new(self.index() as u32)),
+            NodeKind::FuncAnon => ExprKind::FuncAnon(Node::new(self.index() as u32)),
+            NodeKind::GetVar => ExprKind::GetVar(Node::new(self.index() as u32)),
+            NodeKind::SetVar => ExprKind::SetVar(Node::new(self.index() as u32)),
+            NodeKind::GetField => ExprKind::GetField(Node::new(self.index() as u32)),
+            NodeKind::SetField => ExprKind::SetField(Node::new(self.index() as u32)),
+            NodeKind::GetIndex => ExprKind::GetIndex(Node::new(self.index() as u32)),
+            NodeKind::SetIndex => ExprKind::SetIndex(Node::new(self.index() as u32)),
+            NodeKind::Call => ExprKind::Call(Node::new(self.index() as u32)),
+            NodeKind::Infix => ExprKind::Infix(Node::new(self.index() as u32)),
+            NodeKind::Prefix => ExprKind::Prefix(Node::new(self.index() as u32)),
+            NodeKind::List => ExprKind::List(Node::new(self.index() as u32)),
+            NodeKind::Table => ExprKind::Table(Node::new(self.index() as u32)),
+            NodeKind::Int32 => ExprKind::Int32(Node::new(self.index() as u32)),
+            NodeKind::Int64 => ExprKind::Int64(Node::new(self.index() as u32)),
+            NodeKind::Float32 => ExprKind::Float32(Node::new(self.index() as u32)),
+            NodeKind::Float64 => ExprKind::Float64(Node::new(self.index() as u32)),
+            NodeKind::Bool => ExprKind::Bool(Node::new(self.index() as u32)),
+            NodeKind::Str => ExprKind::Str(Node::new(self.index() as u32)),
+            NodeKind::Nil => ExprKind::Nil(Node::new(self.index() as u32)),
             other => unreachable!("invalid {} kind: {other:?}", stringify!(Expr)),
         }
     }
@@ -2877,1512 +2777,883 @@ impl Pack for spanned::Ident {
     }
 }
 
-impl<'a> Node<'a, Root> {
+impl Node<Root> {
     #[inline]
-    pub fn body(&self) -> NodeList<'a, Stmt> {
+    pub fn body(self, ast: &Ast) -> NodeList<Stmt> {
+        let packed = self.packed(ast);
         NodeList {
-            ast: self.ast,
-            first_node_index: self.node.0.index(),
-            len: self.node.0.u24().get() as usize,
+            start: packed.index() as u32,
+            len: packed.u24().get(),
             _type: PhantomData,
         }
     }
 }
 
-impl<'a> Node<'a, Var> {
+impl Node<Var> {
     #[inline(always)]
-    pub fn name(&self) -> Node<'a, Ident> {
-        const OFFSET: usize = 0;
-        let index = self.node.0.index();
-        let node = self.ast.nodes[index + OFFSET];
-        Node {
-            ast: self.ast,
-            node: <Ident>::from_packed(node),
-        }
+    pub fn name(self, ast: &Ast) -> Node<Ident> {
+        Node::new(self.packed(ast).index() as u32 + 0)
     }
 
     #[inline(always)]
-    pub fn value(&self) -> Node<'a, Expr> {
-        const OFFSET: usize = 1;
-        let index = self.node.0.index();
-        let node = self.ast.nodes[index + OFFSET];
-        Node {
-            ast: self.ast,
-            node: <Expr>::from_packed(node),
-        }
+    pub fn value(self, ast: &Ast) -> Node<Expr> {
+        Node::new(self.packed(ast).index() as u32 + 1)
     }
 }
 
-impl<'a> Node<'a, Loop> {
+impl Node<Loop> {
     #[inline]
-    pub fn body(&self) -> NodeList<'a, Stmt> {
+    pub fn body(self, ast: &Ast) -> NodeList<Stmt> {
+        let packed = self.packed(ast);
         NodeList {
-            ast: self.ast,
-            first_node_index: self.node.0.index(),
-            len: self.node.0.u24().get() as usize,
+            start: packed.index() as u32,
+            len: packed.u24().get(),
             _type: PhantomData,
         }
     }
 }
 
-impl<'a> Node<'a, While> {
+impl Node<While> {
     #[inline(always)]
-    pub fn cond(&self) -> Node<'a, Expr> {
-        const OFFSET: usize = 0;
-        let index = self.node.0.index();
-        let node = self.ast.nodes[index + OFFSET];
-        Node {
-            ast: self.ast,
-            node: <Expr>::from_packed(node),
-        }
+    pub fn cond(self, ast: &Ast) -> Node<Expr> {
+        Node::new(self.packed(ast).index() as u32 + 0)
     }
 
     #[inline]
-    pub fn body(&self) -> NodeList<'a, Stmt> {
-        const OFFSET: usize = 1;
+    pub fn body(self, ast: &Ast) -> NodeList<Stmt> {
+        let packed = self.packed(ast);
         NodeList {
-            ast: self.ast,
-            first_node_index: self.node.0.index() + OFFSET,
-            len: self.node.0.u24().get() as usize,
+            start: packed.index() as u32 + 1,
+            len: packed.u24().get(),
             _type: PhantomData,
         }
     }
 }
 
-impl<'a> Node<'a, ForIn> {
+impl Node<ForIn> {
     #[inline(always)]
-    pub fn item(&self) -> Node<'a, Ident> {
-        const OFFSET: usize = 0;
-        let index = self.node.0.index();
-        let node = self.ast.nodes[index + OFFSET];
-        Node {
-            ast: self.ast,
-            node: <Ident>::from_packed(node),
-        }
+    pub fn item(self, ast: &Ast) -> Node<Ident> {
+        Node::new(self.packed(ast).index() as u32 + 0)
     }
 
     #[inline(always)]
-    pub fn iter(&self) -> Node<'a, Expr> {
-        const OFFSET: usize = 1;
-        let index = self.node.0.index();
-        let node = self.ast.nodes[index + OFFSET];
-        Node {
-            ast: self.ast,
-            node: <Expr>::from_packed(node),
-        }
+    pub fn iter(self, ast: &Ast) -> Node<Expr> {
+        Node::new(self.packed(ast).index() as u32 + 1)
     }
 
     #[inline]
-    pub fn body(&self) -> NodeList<'a, Stmt> {
-        const OFFSET: usize = 2;
+    pub fn body(self, ast: &Ast) -> NodeList<Stmt> {
+        let packed = self.packed(ast);
         NodeList {
-            ast: self.ast,
-            first_node_index: self.node.0.index() + OFFSET,
-            len: self.node.0.u24().get() as usize,
+            start: packed.index() as u32 + 2,
+            len: packed.u24().get(),
             _type: PhantomData,
         }
     }
 }
 
-impl<'a> Node<'a, FuncDecl> {
+impl Node<FuncDecl> {
     #[inline(always)]
-    pub fn name(&self) -> Node<'a, Ident> {
-        const OFFSET: usize = 0;
-        let index = self.node.0.index();
-        let node = self.ast.nodes[index + OFFSET];
-        Node {
-            ast: self.ast,
-            node: <Ident>::from_packed(node),
-        }
+    pub fn name(self, ast: &Ast) -> Node<Ident> {
+        Node::new(self.packed(ast).index() as u32 + 0)
     }
 
     #[inline(always)]
-    pub fn body(&self) -> Node<'a, Block> {
-        const OFFSET: usize = 1;
-        let index = self.node.0.index();
-        let node = self.ast.nodes[index + OFFSET];
-        Node {
-            ast: self.ast,
-            node: <Block>::from_packed(node),
-        }
+    pub fn body(self, ast: &Ast) -> Node<Block> {
+        Node::new(self.packed(ast).index() as u32 + 1)
     }
 
     #[inline]
-    pub fn params(&self) -> NodeList<'a, Ident> {
-        const OFFSET: usize = 2;
+    pub fn params(self, ast: &Ast) -> NodeList<Ident> {
+        let packed = self.packed(ast);
         NodeList {
-            ast: self.ast,
-            first_node_index: self.node.0.index() + OFFSET,
-            len: self.node.0.u24().get() as usize,
+            start: packed.index() as u32 + 2,
+            len: packed.u24().get(),
             _type: PhantomData,
         }
     }
 }
 
-impl<'a> Node<'a, Import> {
+impl Node<Import> {
     #[inline(always)]
-    pub fn path(&self) -> Node<'a, Str> {
-        const OFFSET: usize = 0;
-        let index = self.node.0.index();
-        let node = self.ast.nodes[index + OFFSET];
-        Node {
-            ast: self.ast,
-            node: <Str>::from_packed(node),
-        }
+    pub fn path(self, ast: &Ast) -> Node<Str> {
+        Node::new(self.packed(ast).index() as u32 + 0)
     }
 
     #[inline]
-    pub fn items(&self) -> NodeList<'a, ImportItem> {
-        const OFFSET: usize = 1;
+    pub fn items(self, ast: &Ast) -> NodeList<ImportItem> {
+        let packed = self.packed(ast);
         NodeList {
-            ast: self.ast,
-            first_node_index: self.node.0.index() + OFFSET,
-            len: self.node.0.u24().get() as usize,
+            start: packed.index() as u32 + 1,
+            len: packed.u24().get(),
             _type: PhantomData,
         }
     }
 }
 
-impl<'a> Node<'a, ImportBare> {
+impl Node<ImportBare> {
     #[inline(always)]
-    pub fn path(&self) -> Node<'a, Str> {
-        const OFFSET: usize = 0;
-        let index = self.node.0.index();
-        let node = self.ast.nodes[index + OFFSET];
-        Node {
-            ast: self.ast,
-            node: <Str>::from_packed(node),
-        }
+    pub fn path(self, ast: &Ast) -> Node<Str> {
+        Node::new(self.packed(ast).index() as u32 + 0)
     }
 
     #[inline(always)]
-    pub fn binding(&self) -> Node<'a, Ident> {
-        const OFFSET: usize = 1;
-        let index = self.node.0.index();
-        let node = self.ast.nodes[index + OFFSET];
-        Node {
-            ast: self.ast,
-            node: <Ident>::from_packed(node),
+    pub fn binding(self, ast: &Ast) -> Node<Ident> {
+        Node::new(self.packed(ast).index() as u32 + 1)
+    }
+}
+
+impl Node<StmtExpr> {
+    #[inline(always)]
+    pub fn inner(self, ast: &Ast) -> Node<Expr> {
+        Node::new(self.packed(ast).index() as u32 + 0)
+    }
+}
+
+impl Node<Range> {
+    #[inline(always)]
+    pub fn start(self, ast: &Ast) -> Node<Expr> {
+        Node::new(self.packed(ast).index() as u32 + 0)
+    }
+
+    #[inline(always)]
+    pub fn end(self, ast: &Ast) -> Node<Expr> {
+        Node::new(self.packed(ast).index() as u32 + 1)
+    }
+
+    #[inline(always)]
+    pub fn kind(self, ast: &Ast) -> RangeKind {
+        <RangeKind>::from_u24(self.packed(ast).u24())
+    }
+}
+
+impl Node<Return> {
+    #[inline(always)]
+    pub fn value(self, ast: &Ast) -> Option<Node<Expr>> {
+        let index = self.packed(ast).index() as u32 + 0;
+        if ast.nodes[index as usize].kind() == NodeKind::None {
+            None
+        } else {
+            Some(Node::new(index))
         }
     }
 }
 
-impl<'a> Node<'a, StmtExpr> {
+impl Node<IfSimple> {
     #[inline(always)]
-    pub fn inner(&self) -> Node<'a, Expr> {
-        const OFFSET: usize = 0;
-        let index = self.node.0.index();
-        let node = self.ast.nodes[index + OFFSET];
-        Node {
-            ast: self.ast,
-            node: <Expr>::from_packed(node),
-        }
-    }
-}
-
-impl<'a> Node<'a, Range> {
-    #[inline(always)]
-    pub fn start(&self) -> Node<'a, Expr> {
-        const OFFSET: usize = 0;
-        let index = self.node.0.index();
-        let node = self.ast.nodes[index + OFFSET];
-        Node {
-            ast: self.ast,
-            node: <Expr>::from_packed(node),
-        }
+    pub fn cond(self, ast: &Ast) -> Node<Expr> {
+        Node::new(self.packed(ast).index() as u32 + 0)
     }
 
     #[inline(always)]
-    pub fn end(&self) -> Node<'a, Expr> {
-        const OFFSET: usize = 1;
-        let index = self.node.0.index();
-        let node = self.ast.nodes[index + OFFSET];
-        Node {
-            ast: self.ast,
-            node: <Expr>::from_packed(node),
-        }
-    }
-
-    #[inline(always)]
-    pub fn kind(&self) -> ValueNode<'a, RangeKind> {
-        ValueNode {
-            ast: self.ast,
-            value: <RangeKind>::from_u24(self.node.0.u24()),
-        }
-    }
-}
-
-impl<'a> Node<'a, Return> {
-    #[inline(always)]
-    pub fn value(&self) -> Node<'a, Opt<Expr>> {
-        const OFFSET: usize = 0;
-        let index = self.node.0.index();
-        let node = self.ast.nodes[index + OFFSET];
-        Node {
-            ast: self.ast,
-            node: <Opt<Expr>>::from_packed(node),
-        }
-    }
-}
-
-impl<'a> Node<'a, IfSimple> {
-    #[inline(always)]
-    pub fn cond(&self) -> Node<'a, Expr> {
-        const OFFSET: usize = 0;
-        let index = self.node.0.index();
-        let node = self.ast.nodes[index + OFFSET];
-        Node {
-            ast: self.ast,
-            node: <Expr>::from_packed(node),
-        }
-    }
-
-    #[inline(always)]
-    pub fn tail(&self) -> Node<'a, Opt<Block>> {
-        const OFFSET: usize = 1;
-        let index = self.node.0.index();
-        let node = self.ast.nodes[index + OFFSET];
-        Node {
-            ast: self.ast,
-            node: <Opt<Block>>::from_packed(node),
+    pub fn tail(self, ast: &Ast) -> Option<Node<Block>> {
+        let index = self.packed(ast).index() as u32 + 1;
+        if ast.nodes[index as usize].kind() == NodeKind::None {
+            None
+        } else {
+            Some(Node::new(index))
         }
     }
 
     #[inline]
-    pub fn body(&self) -> NodeList<'a, Stmt> {
-        const OFFSET: usize = 2;
+    pub fn body(self, ast: &Ast) -> NodeList<Stmt> {
+        let packed = self.packed(ast);
         NodeList {
-            ast: self.ast,
-            first_node_index: self.node.0.index() + OFFSET,
-            len: self.node.0.u24().get() as usize,
+            start: packed.index() as u32 + 2,
+            len: packed.u24().get(),
             _type: PhantomData,
         }
     }
 }
 
-impl<'a> Node<'a, IfMulti> {
+impl Node<IfMulti> {
     #[inline(always)]
-    pub fn tail(&self) -> Node<'a, Opt<Block>> {
-        const OFFSET: usize = 0;
-        let index = self.node.0.index();
-        let node = self.ast.nodes[index + OFFSET];
-        Node {
-            ast: self.ast,
-            node: <Opt<Block>>::from_packed(node),
+    pub fn tail(self, ast: &Ast) -> Option<Node<Block>> {
+        let index = self.packed(ast).index() as u32 + 0;
+        if ast.nodes[index as usize].kind() == NodeKind::None {
+            None
+        } else {
+            Some(Node::new(index))
         }
     }
 
     #[inline]
-    pub fn branches(&self) -> NodeList<'a, Branch> {
-        const OFFSET: usize = 1;
+    pub fn branches(self, ast: &Ast) -> NodeList<Branch> {
+        let packed = self.packed(ast);
         NodeList {
-            ast: self.ast,
-            first_node_index: self.node.0.index() + OFFSET,
-            len: self.node.0.u24().get() as usize,
+            start: packed.index() as u32 + 1,
+            len: packed.u24().get(),
             _type: PhantomData,
         }
     }
 }
 
-impl<'a> Node<'a, Block> {
+impl Node<Block> {
     #[inline]
-    pub fn body(&self) -> NodeList<'a, Stmt> {
+    pub fn body(self, ast: &Ast) -> NodeList<Stmt> {
+        let packed = self.packed(ast);
         NodeList {
-            ast: self.ast,
-            first_node_index: self.node.0.index(),
-            len: self.node.0.u24().get() as usize,
+            start: packed.index() as u32,
+            len: packed.u24().get(),
             _type: PhantomData,
         }
     }
 }
 
-impl<'a> Node<'a, FuncAnon> {
+impl Node<FuncAnon> {
     #[inline(always)]
-    pub fn name(&self) -> Node<'a, Opt<Ident>> {
-        const OFFSET: usize = 0;
-        let index = self.node.0.index();
-        let node = self.ast.nodes[index + OFFSET];
-        Node {
-            ast: self.ast,
-            node: <Opt<Ident>>::from_packed(node),
+    pub fn name(self, ast: &Ast) -> Option<Node<Ident>> {
+        let index = self.packed(ast).index() as u32 + 0;
+        if ast.nodes[index as usize].kind() == NodeKind::None {
+            None
+        } else {
+            Some(Node::new(index))
         }
     }
 
     #[inline(always)]
-    pub fn body(&self) -> Node<'a, Block> {
-        const OFFSET: usize = 1;
-        let index = self.node.0.index();
-        let node = self.ast.nodes[index + OFFSET];
-        Node {
-            ast: self.ast,
-            node: <Block>::from_packed(node),
-        }
+    pub fn body(self, ast: &Ast) -> Node<Block> {
+        Node::new(self.packed(ast).index() as u32 + 1)
     }
 
     #[inline]
-    pub fn params(&self) -> NodeList<'a, Ident> {
-        const OFFSET: usize = 2;
+    pub fn params(self, ast: &Ast) -> NodeList<Ident> {
+        let packed = self.packed(ast);
         NodeList {
-            ast: self.ast,
-            first_node_index: self.node.0.index() + OFFSET,
-            len: self.node.0.u24().get() as usize,
+            start: packed.index() as u32 + 2,
+            len: packed.u24().get(),
             _type: PhantomData,
         }
     }
 }
 
-impl<'a> Node<'a, GetVar> {
+impl Node<GetVar> {
     #[inline(always)]
-    pub fn name(&self) -> Node<'a, Ident> {
-        const OFFSET: usize = 0;
-        let index = self.node.0.index();
-        let node = self.ast.nodes[index + OFFSET];
-        Node {
-            ast: self.ast,
-            node: <Ident>::from_packed(node),
-        }
+    pub fn name(self, ast: &Ast) -> Node<Ident> {
+        Node::new(self.packed(ast).index() as u32 + 0)
     }
 }
 
-impl<'a> Node<'a, SetVar> {
+impl Node<SetVar> {
     #[inline(always)]
-    pub fn base(&self) -> Node<'a, GetVar> {
-        const OFFSET: usize = 0;
-        let index = self.node.0.index();
-        let node = self.ast.nodes[index + OFFSET];
-        Node {
-            ast: self.ast,
-            node: <GetVar>::from_packed(node),
-        }
+    pub fn base(self, ast: &Ast) -> Node<GetVar> {
+        Node::new(self.packed(ast).index() as u32 + 0)
     }
 
     #[inline(always)]
-    pub fn value(&self) -> Node<'a, Expr> {
-        const OFFSET: usize = 1;
-        let index = self.node.0.index();
-        let node = self.ast.nodes[index + OFFSET];
-        Node {
-            ast: self.ast,
-            node: <Expr>::from_packed(node),
-        }
+    pub fn value(self, ast: &Ast) -> Node<Expr> {
+        Node::new(self.packed(ast).index() as u32 + 1)
     }
 
     #[inline(always)]
-    pub fn op(&self) -> ValueNode<'a, AssignOp> {
-        ValueNode {
-            ast: self.ast,
-            value: <AssignOp>::from_u24(self.node.0.u24()),
-        }
+    pub fn op(self, ast: &Ast) -> AssignOp {
+        <AssignOp>::from_u24(self.packed(ast).u24())
     }
 }
 
-impl<'a> Node<'a, GetField> {
+impl Node<GetField> {
     #[inline(always)]
-    pub fn parent(&self) -> Node<'a, Expr> {
-        const OFFSET: usize = 0;
-        let index = self.node.0.index();
-        let node = self.ast.nodes[index + OFFSET];
-        Node {
-            ast: self.ast,
-            node: <Expr>::from_packed(node),
-        }
+    pub fn parent(self, ast: &Ast) -> Node<Expr> {
+        Node::new(self.packed(ast).index() as u32 + 0)
     }
 
     #[inline(always)]
-    pub fn key(&self) -> Node<'a, Ident> {
-        const OFFSET: usize = 1;
-        let index = self.node.0.index();
-        let node = self.ast.nodes[index + OFFSET];
-        Node {
-            ast: self.ast,
-            node: <Ident>::from_packed(node),
-        }
+    pub fn key(self, ast: &Ast) -> Node<Ident> {
+        Node::new(self.packed(ast).index() as u32 + 1)
     }
 }
 
-impl<'a> Node<'a, SetField> {
+impl Node<SetField> {
     #[inline(always)]
-    pub fn base(&self) -> Node<'a, GetField> {
-        const OFFSET: usize = 0;
-        let index = self.node.0.index();
-        let node = self.ast.nodes[index + OFFSET];
-        Node {
-            ast: self.ast,
-            node: <GetField>::from_packed(node),
-        }
+    pub fn base(self, ast: &Ast) -> Node<GetField> {
+        Node::new(self.packed(ast).index() as u32 + 0)
     }
 
     #[inline(always)]
-    pub fn value(&self) -> Node<'a, Expr> {
-        const OFFSET: usize = 1;
-        let index = self.node.0.index();
-        let node = self.ast.nodes[index + OFFSET];
-        Node {
-            ast: self.ast,
-            node: <Expr>::from_packed(node),
-        }
+    pub fn value(self, ast: &Ast) -> Node<Expr> {
+        Node::new(self.packed(ast).index() as u32 + 1)
     }
 
     #[inline(always)]
-    pub fn op(&self) -> ValueNode<'a, AssignOp> {
-        ValueNode {
-            ast: self.ast,
-            value: <AssignOp>::from_u24(self.node.0.u24()),
-        }
+    pub fn op(self, ast: &Ast) -> AssignOp {
+        <AssignOp>::from_u24(self.packed(ast).u24())
     }
 }
 
-impl<'a> Node<'a, GetIndex> {
+impl Node<GetIndex> {
     #[inline(always)]
-    pub fn parent(&self) -> Node<'a, Expr> {
-        const OFFSET: usize = 0;
-        let index = self.node.0.index();
-        let node = self.ast.nodes[index + OFFSET];
-        Node {
-            ast: self.ast,
-            node: <Expr>::from_packed(node),
-        }
+    pub fn parent(self, ast: &Ast) -> Node<Expr> {
+        Node::new(self.packed(ast).index() as u32 + 0)
     }
 
     #[inline(always)]
-    pub fn key(&self) -> Node<'a, Expr> {
-        const OFFSET: usize = 1;
-        let index = self.node.0.index();
-        let node = self.ast.nodes[index + OFFSET];
-        Node {
-            ast: self.ast,
-            node: <Expr>::from_packed(node),
-        }
+    pub fn key(self, ast: &Ast) -> Node<Expr> {
+        Node::new(self.packed(ast).index() as u32 + 1)
     }
 }
 
-impl<'a> Node<'a, SetIndex> {
+impl Node<SetIndex> {
     #[inline(always)]
-    pub fn base(&self) -> Node<'a, GetIndex> {
-        const OFFSET: usize = 0;
-        let index = self.node.0.index();
-        let node = self.ast.nodes[index + OFFSET];
-        Node {
-            ast: self.ast,
-            node: <GetIndex>::from_packed(node),
-        }
+    pub fn base(self, ast: &Ast) -> Node<GetIndex> {
+        Node::new(self.packed(ast).index() as u32 + 0)
     }
 
     #[inline(always)]
-    pub fn value(&self) -> Node<'a, Expr> {
-        const OFFSET: usize = 1;
-        let index = self.node.0.index();
-        let node = self.ast.nodes[index + OFFSET];
-        Node {
-            ast: self.ast,
-            node: <Expr>::from_packed(node),
-        }
+    pub fn value(self, ast: &Ast) -> Node<Expr> {
+        Node::new(self.packed(ast).index() as u32 + 1)
     }
 
     #[inline(always)]
-    pub fn op(&self) -> ValueNode<'a, AssignOp> {
-        ValueNode {
-            ast: self.ast,
-            value: <AssignOp>::from_u24(self.node.0.u24()),
-        }
+    pub fn op(self, ast: &Ast) -> AssignOp {
+        <AssignOp>::from_u24(self.packed(ast).u24())
     }
 }
 
-impl<'a> Node<'a, Call> {
+impl Node<Call> {
     #[inline(always)]
-    pub fn callee(&self) -> Node<'a, Expr> {
-        const OFFSET: usize = 0;
-        let index = self.node.0.index();
-        let node = self.ast.nodes[index + OFFSET];
-        Node {
-            ast: self.ast,
-            node: <Expr>::from_packed(node),
-        }
+    pub fn callee(self, ast: &Ast) -> Node<Expr> {
+        Node::new(self.packed(ast).index() as u32 + 0)
     }
 
     #[inline]
-    pub fn args(&self) -> NodeList<'a, Expr> {
-        const OFFSET: usize = 1;
+    pub fn args(self, ast: &Ast) -> NodeList<Expr> {
+        let packed = self.packed(ast);
         NodeList {
-            ast: self.ast,
-            first_node_index: self.node.0.index() + OFFSET,
-            len: self.node.0.u24().get() as usize,
+            start: packed.index() as u32 + 1,
+            len: packed.u24().get(),
             _type: PhantomData,
         }
     }
 }
 
-impl<'a> Node<'a, Infix> {
+impl Node<Infix> {
     #[inline(always)]
-    pub fn lhs(&self) -> Node<'a, Expr> {
-        const OFFSET: usize = 0;
-        let index = self.node.0.index();
-        let node = self.ast.nodes[index + OFFSET];
-        Node {
-            ast: self.ast,
-            node: <Expr>::from_packed(node),
-        }
+    pub fn lhs(self, ast: &Ast) -> Node<Expr> {
+        Node::new(self.packed(ast).index() as u32 + 0)
     }
 
     #[inline(always)]
-    pub fn rhs(&self) -> Node<'a, Expr> {
-        const OFFSET: usize = 1;
-        let index = self.node.0.index();
-        let node = self.ast.nodes[index + OFFSET];
-        Node {
-            ast: self.ast,
-            node: <Expr>::from_packed(node),
-        }
+    pub fn rhs(self, ast: &Ast) -> Node<Expr> {
+        Node::new(self.packed(ast).index() as u32 + 1)
     }
 
     #[inline(always)]
-    pub fn op(&self) -> ValueNode<'a, InfixOp> {
-        ValueNode {
-            ast: self.ast,
-            value: <InfixOp>::from_u24(self.node.0.u24()),
-        }
+    pub fn op(self, ast: &Ast) -> InfixOp {
+        <InfixOp>::from_u24(self.packed(ast).u24())
     }
 }
 
-impl<'a> Node<'a, Prefix> {
+impl Node<Prefix> {
     #[inline(always)]
-    pub fn rhs(&self) -> Node<'a, Expr> {
-        const OFFSET: usize = 0;
-        let index = self.node.0.index();
-        let node = self.ast.nodes[index + OFFSET];
-        Node {
-            ast: self.ast,
-            node: <Expr>::from_packed(node),
-        }
+    pub fn rhs(self, ast: &Ast) -> Node<Expr> {
+        Node::new(self.packed(ast).index() as u32 + 0)
     }
 
     #[inline(always)]
-    pub fn op(&self) -> ValueNode<'a, PrefixOp> {
-        ValueNode {
-            ast: self.ast,
-            value: <PrefixOp>::from_u24(self.node.0.u24()),
-        }
+    pub fn op(self, ast: &Ast) -> PrefixOp {
+        <PrefixOp>::from_u24(self.packed(ast).u24())
     }
 }
 
-impl<'a> Node<'a, List> {
+impl Node<List> {
     #[inline]
-    pub fn items(&self) -> NodeList<'a, Expr> {
+    pub fn items(self, ast: &Ast) -> NodeList<Expr> {
+        let packed = self.packed(ast);
         NodeList {
-            ast: self.ast,
-            first_node_index: self.node.0.index(),
-            len: self.node.0.u24().get() as usize,
+            start: packed.index() as u32,
+            len: packed.u24().get(),
             _type: PhantomData,
         }
     }
 }
 
-impl<'a> Node<'a, Table> {
+impl Node<Table> {
     #[inline]
-    pub fn entries(&self) -> NodeList<'a, TableEntry> {
+    pub fn entries(self, ast: &Ast) -> NodeList<TableEntry> {
+        let packed = self.packed(ast);
         NodeList {
-            ast: self.ast,
-            first_node_index: self.node.0.index(),
-            len: self.node.0.u24().get() as usize,
+            start: packed.index() as u32,
+            len: packed.u24().get(),
             _type: PhantomData,
         }
     }
 }
 
-impl<'a> Node<'a, Int32> {
+impl Node<Int32> {
     #[inline(always)]
-    pub fn value(&self) -> ValueNode<'a, i32> {
-        ValueNode {
-            ast: self.ast,
-            value: <i32>::from_u56(self.node.0.u56()),
+    pub fn value(self, ast: &Ast) -> i32 {
+        <i32>::from_u56(self.packed(ast).u56())
+    }
+}
+
+impl Node<Int64> {
+    #[inline(always)]
+    pub fn id(self, ast: &Ast) -> IntId {
+        <IntId>::from_u56(self.packed(ast).u56())
+    }
+}
+
+impl Node<Float32> {
+    #[inline(always)]
+    pub fn value(self, ast: &Ast) -> f32 {
+        <f32>::from_u56(self.packed(ast).u56())
+    }
+}
+
+impl Node<Float64> {
+    #[inline(always)]
+    pub fn id(self, ast: &Ast) -> FloatId {
+        <FloatId>::from_u56(self.packed(ast).u56())
+    }
+}
+
+impl Node<Bool> {
+    #[inline(always)]
+    pub fn value(self, ast: &Ast) -> bool {
+        <bool>::from_u56(self.packed(ast).u56())
+    }
+}
+
+impl Node<Str> {
+    #[inline(always)]
+    pub fn id(self, ast: &Ast) -> StrId {
+        <StrId>::from_u56(self.packed(ast).u56())
+    }
+}
+
+impl Node<ImportItem> {
+    #[inline(always)]
+    pub fn name(self, ast: &Ast) -> Node<Ident> {
+        Node::new(self.packed(ast).index() as u32 + 0)
+    }
+
+    #[inline(always)]
+    pub fn alias(self, ast: &Ast) -> Option<Node<Ident>> {
+        let index = self.packed(ast).index() as u32 + 1;
+        if ast.nodes[index as usize].kind() == NodeKind::None {
+            None
+        } else {
+            Some(Node::new(index))
         }
     }
 }
 
-impl<'a> Node<'a, Int64> {
+impl Node<Branch> {
     #[inline(always)]
-    pub fn id(&self) -> ValueNode<'a, IntId> {
-        ValueNode {
-            ast: self.ast,
-            value: <IntId>::from_u56(self.node.0.u56()),
-        }
-    }
-}
-
-impl<'a> Node<'a, Float32> {
-    #[inline(always)]
-    pub fn value(&self) -> ValueNode<'a, f32> {
-        ValueNode {
-            ast: self.ast,
-            value: <f32>::from_u56(self.node.0.u56()),
-        }
-    }
-}
-
-impl<'a> Node<'a, Float64> {
-    #[inline(always)]
-    pub fn id(&self) -> ValueNode<'a, FloatId> {
-        ValueNode {
-            ast: self.ast,
-            value: <FloatId>::from_u56(self.node.0.u56()),
-        }
-    }
-}
-
-impl<'a> Node<'a, Bool> {
-    #[inline(always)]
-    pub fn value(&self) -> ValueNode<'a, bool> {
-        ValueNode {
-            ast: self.ast,
-            value: <bool>::from_u56(self.node.0.u56()),
-        }
-    }
-}
-
-impl<'a> Node<'a, Str> {
-    #[inline(always)]
-    pub fn id(&self) -> ValueNode<'a, StrId> {
-        ValueNode {
-            ast: self.ast,
-            value: <StrId>::from_u56(self.node.0.u56()),
-        }
-    }
-}
-
-impl<'a> Node<'a, ImportItem> {
-    #[inline(always)]
-    pub fn name(&self) -> Node<'a, Ident> {
-        const OFFSET: usize = 0;
-        let index = self.node.0.index();
-        let node = self.ast.nodes[index + OFFSET];
-        Node {
-            ast: self.ast,
-            node: <Ident>::from_packed(node),
-        }
-    }
-
-    #[inline(always)]
-    pub fn alias(&self) -> Node<'a, Opt<Ident>> {
-        const OFFSET: usize = 1;
-        let index = self.node.0.index();
-        let node = self.ast.nodes[index + OFFSET];
-        Node {
-            ast: self.ast,
-            node: <Opt<Ident>>::from_packed(node),
-        }
-    }
-}
-
-impl<'a> Node<'a, Branch> {
-    #[inline(always)]
-    pub fn cond(&self) -> Node<'a, Expr> {
-        const OFFSET: usize = 0;
-        let index = self.node.0.index();
-        let node = self.ast.nodes[index + OFFSET];
-        Node {
-            ast: self.ast,
-            node: <Expr>::from_packed(node),
-        }
+    pub fn cond(self, ast: &Ast) -> Node<Expr> {
+        Node::new(self.packed(ast).index() as u32 + 0)
     }
 
     #[inline]
-    pub fn body(&self) -> NodeList<'a, Stmt> {
-        const OFFSET: usize = 1;
+    pub fn body(self, ast: &Ast) -> NodeList<Stmt> {
+        let packed = self.packed(ast);
         NodeList {
-            ast: self.ast,
-            first_node_index: self.node.0.index() + OFFSET,
-            len: self.node.0.u24().get() as usize,
+            start: packed.index() as u32 + 1,
+            len: packed.u24().get(),
             _type: PhantomData,
         }
     }
 }
 
-impl<'a> Node<'a, TableEntry> {
+impl Node<TableEntry> {
     #[inline(always)]
-    pub fn key(&self) -> Node<'a, Str> {
-        const OFFSET: usize = 0;
-        let index = self.node.0.index();
-        let node = self.ast.nodes[index + OFFSET];
-        Node {
-            ast: self.ast,
-            node: <Str>::from_packed(node),
-        }
+    pub fn key(self, ast: &Ast) -> Node<Str> {
+        Node::new(self.packed(ast).index() as u32 + 0)
     }
 
     #[inline(always)]
-    pub fn value(&self) -> Node<'a, Expr> {
-        const OFFSET: usize = 1;
-        let index = self.node.0.index();
-        let node = self.ast.nodes[index + OFFSET];
-        Node {
-            ast: self.ast,
-            node: <Expr>::from_packed(node),
-        }
+    pub fn value(self, ast: &Ast) -> Node<Expr> {
+        Node::new(self.packed(ast).index() as u32 + 1)
     }
 }
 
-impl<'a> Node<'a, Ident> {
+impl Node<Ident> {
     #[inline(always)]
-    pub fn id(&self) -> ValueNode<'a, IdentId> {
-        ValueNode {
-            ast: self.ast,
-            value: <IdentId>::from_u56(self.node.0.u56()),
+    pub fn id(self, ast: &Ast) -> IdentId {
+        <IdentId>::from_u56(self.packed(ast).u56())
+    }
+}
+
+impl DebugNode for Node<Stmt> {
+    fn fmt_node(self, ast: &Ast, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self.kind(ast) {
+            StmtKind::Var(node) => node.fmt_node(ast, f),
+            StmtKind::Loop(node) => node.fmt_node(ast, f),
+            StmtKind::While(node) => node.fmt_node(ast, f),
+            StmtKind::ForIn(node) => node.fmt_node(ast, f),
+            StmtKind::FuncDecl(node) => node.fmt_node(ast, f),
+            StmtKind::Import(node) => node.fmt_node(ast, f),
+            StmtKind::ImportBare(node) => node.fmt_node(ast, f),
+            StmtKind::StmtExpr(node) => node.fmt_node(ast, f),
         }
     }
 }
 
-impl<'a> Node<'a, Root> {
-    #[inline]
-    pub fn body_spans(&self) -> &'a [Span] {
-        let index = self.0.index();
-        let length = self.0.u24().get() as usize;
-        &self.ast.spans[index..index + length]
-    }
-}
-
-impl<'a> Node<'a, Var> {
-    #[inline]
-    pub fn name_span(&self) -> Span {
-        let index = self.0.index();
-        self.ast.spans[index + 0]
-    }
-
-    #[inline]
-    pub fn value_span(&self) -> Span {
-        let index = self.0.index();
-        self.ast.spans[index + 1]
-    }
-}
-
-impl<'a> Node<'a, Loop> {
-    #[inline]
-    pub fn body_spans(&self) -> &'a [Span] {
-        let index = self.0.index();
-        let length = self.0.u24().get() as usize;
-        &self.ast.spans[index..index + length]
-    }
-}
-
-impl<'a> Node<'a, While> {
-    #[inline]
-    pub fn cond_span(&self) -> Span {
-        let index = self.0.index();
-        self.ast.spans[index + 0]
-    }
-
-    #[inline]
-    pub fn body_spans(&self) -> &'a [Span] {
-        let index = 1 + self.0.index();
-        let tail_length = self.0.u24().get() as usize;
-        &self.ast.spans[index..index + tail_length]
-    }
-}
-
-impl<'a> Node<'a, ForIn> {
-    #[inline]
-    pub fn item_span(&self) -> Span {
-        let index = self.0.index();
-        self.ast.spans[index + 0]
-    }
-
-    #[inline]
-    pub fn iter_span(&self) -> Span {
-        let index = self.0.index();
-        self.ast.spans[index + 1]
-    }
-
-    #[inline]
-    pub fn body_spans(&self) -> &'a [Span] {
-        let index = 2 + self.0.index();
-        let tail_length = self.0.u24().get() as usize;
-        &self.ast.spans[index..index + tail_length]
-    }
-}
-
-impl<'a> Node<'a, FuncDecl> {
-    #[inline]
-    pub fn name_span(&self) -> Span {
-        let index = self.0.index();
-        self.ast.spans[index + 0]
-    }
-
-    #[inline]
-    pub fn body_span(&self) -> Span {
-        let index = self.0.index();
-        self.ast.spans[index + 1]
-    }
-
-    #[inline]
-    pub fn params_spans(&self) -> &'a [Span] {
-        let index = 2 + self.0.index();
-        let tail_length = self.0.u24().get() as usize;
-        &self.ast.spans[index..index + tail_length]
-    }
-}
-
-impl<'a> Node<'a, Import> {
-    #[inline]
-    pub fn path_span(&self) -> Span {
-        let index = self.0.index();
-        self.ast.spans[index + 0]
-    }
-
-    #[inline]
-    pub fn items_spans(&self) -> &'a [Span] {
-        let index = 1 + self.0.index();
-        let tail_length = self.0.u24().get() as usize;
-        &self.ast.spans[index..index + tail_length]
-    }
-}
-
-impl<'a> Node<'a, ImportBare> {
-    #[inline]
-    pub fn path_span(&self) -> Span {
-        let index = self.0.index();
-        self.ast.spans[index + 0]
-    }
-
-    #[inline]
-    pub fn binding_span(&self) -> Span {
-        let index = self.0.index();
-        self.ast.spans[index + 1]
-    }
-}
-
-impl<'a> Node<'a, StmtExpr> {
-    #[inline]
-    pub fn inner_span(&self) -> Span {
-        let index = self.0.index();
-        self.ast.spans[index + 0]
-    }
-}
-
-impl<'a> Node<'a, Range> {
-    #[inline]
-    pub fn start_span(&self) -> Span {
-        let index = self.0.index();
-        self.ast.spans[index + 0]
-    }
-
-    #[inline]
-    pub fn end_span(&self) -> Span {
-        let index = self.0.index();
-        self.ast.spans[index + 1]
-    }
-}
-
-impl<'a> Node<'a, Return> {
-    #[inline]
-    pub fn value_span(&self) -> Span {
-        let index = self.0.index();
-        self.ast.spans[index + 0]
-    }
-}
-
-impl<'a> Node<'a, IfSimple> {
-    #[inline]
-    pub fn cond_span(&self) -> Span {
-        let index = self.0.index();
-        self.ast.spans[index + 0]
-    }
-
-    #[inline]
-    pub fn tail_span(&self) -> Span {
-        let index = self.0.index();
-        self.ast.spans[index + 1]
-    }
-
-    #[inline]
-    pub fn body_spans(&self) -> &'a [Span] {
-        let index = 2 + self.0.index();
-        let tail_length = self.0.u24().get() as usize;
-        &self.ast.spans[index..index + tail_length]
-    }
-}
-
-impl<'a> Node<'a, IfMulti> {
-    #[inline]
-    pub fn tail_span(&self) -> Span {
-        let index = self.0.index();
-        self.ast.spans[index + 0]
-    }
-
-    #[inline]
-    pub fn branches_spans(&self) -> &'a [Span] {
-        let index = 1 + self.0.index();
-        let tail_length = self.0.u24().get() as usize;
-        &self.ast.spans[index..index + tail_length]
-    }
-}
-
-impl<'a> Node<'a, Block> {
-    #[inline]
-    pub fn body_spans(&self) -> &'a [Span] {
-        let index = self.0.index();
-        let length = self.0.u24().get() as usize;
-        &self.ast.spans[index..index + length]
-    }
-}
-
-impl<'a> Node<'a, FuncAnon> {
-    #[inline]
-    pub fn name_span(&self) -> Span {
-        let index = self.0.index();
-        self.ast.spans[index + 0]
-    }
-
-    #[inline]
-    pub fn body_span(&self) -> Span {
-        let index = self.0.index();
-        self.ast.spans[index + 1]
-    }
-
-    #[inline]
-    pub fn params_spans(&self) -> &'a [Span] {
-        let index = 2 + self.0.index();
-        let tail_length = self.0.u24().get() as usize;
-        &self.ast.spans[index..index + tail_length]
-    }
-}
-
-impl<'a> Node<'a, GetVar> {
-    #[inline]
-    pub fn name_span(&self) -> Span {
-        let index = self.0.index();
-        self.ast.spans[index + 0]
-    }
-}
-
-impl<'a> Node<'a, SetVar> {
-    #[inline]
-    pub fn base_span(&self) -> Span {
-        let index = self.0.index();
-        self.ast.spans[index + 0]
-    }
-
-    #[inline]
-    pub fn value_span(&self) -> Span {
-        let index = self.0.index();
-        self.ast.spans[index + 1]
-    }
-}
-
-impl<'a> Node<'a, GetField> {
-    #[inline]
-    pub fn parent_span(&self) -> Span {
-        let index = self.0.index();
-        self.ast.spans[index + 0]
-    }
-
-    #[inline]
-    pub fn key_span(&self) -> Span {
-        let index = self.0.index();
-        self.ast.spans[index + 1]
-    }
-}
-
-impl<'a> Node<'a, SetField> {
-    #[inline]
-    pub fn base_span(&self) -> Span {
-        let index = self.0.index();
-        self.ast.spans[index + 0]
-    }
-
-    #[inline]
-    pub fn value_span(&self) -> Span {
-        let index = self.0.index();
-        self.ast.spans[index + 1]
-    }
-}
-
-impl<'a> Node<'a, GetIndex> {
-    #[inline]
-    pub fn parent_span(&self) -> Span {
-        let index = self.0.index();
-        self.ast.spans[index + 0]
-    }
-
-    #[inline]
-    pub fn key_span(&self) -> Span {
-        let index = self.0.index();
-        self.ast.spans[index + 1]
-    }
-}
-
-impl<'a> Node<'a, SetIndex> {
-    #[inline]
-    pub fn base_span(&self) -> Span {
-        let index = self.0.index();
-        self.ast.spans[index + 0]
-    }
-
-    #[inline]
-    pub fn value_span(&self) -> Span {
-        let index = self.0.index();
-        self.ast.spans[index + 1]
-    }
-}
-
-impl<'a> Node<'a, Call> {
-    #[inline]
-    pub fn callee_span(&self) -> Span {
-        let index = self.0.index();
-        self.ast.spans[index + 0]
-    }
-
-    #[inline]
-    pub fn args_spans(&self) -> &'a [Span] {
-        let index = 1 + self.0.index();
-        let tail_length = self.0.u24().get() as usize;
-        &self.ast.spans[index..index + tail_length]
-    }
-}
-
-impl<'a> Node<'a, Infix> {
-    #[inline]
-    pub fn lhs_span(&self) -> Span {
-        let index = self.0.index();
-        self.ast.spans[index + 0]
-    }
-
-    #[inline]
-    pub fn rhs_span(&self) -> Span {
-        let index = self.0.index();
-        self.ast.spans[index + 1]
-    }
-}
-
-impl<'a> Node<'a, Prefix> {
-    #[inline]
-    pub fn rhs_span(&self) -> Span {
-        let index = self.0.index();
-        self.ast.spans[index + 0]
-    }
-}
-
-impl<'a> Node<'a, List> {
-    #[inline]
-    pub fn items_spans(&self) -> &'a [Span] {
-        let index = self.0.index();
-        let length = self.0.u24().get() as usize;
-        &self.ast.spans[index..index + length]
-    }
-}
-
-impl<'a> Node<'a, Table> {
-    #[inline]
-    pub fn entries_spans(&self) -> &'a [Span] {
-        let index = self.0.index();
-        let length = self.0.u24().get() as usize;
-        &self.ast.spans[index..index + length]
-    }
-}
-
-impl<'a> Node<'a, ImportItem> {
-    #[inline]
-    pub fn name_span(&self) -> Span {
-        let index = self.0.index();
-        self.ast.spans[index + 0]
-    }
-
-    #[inline]
-    pub fn alias_span(&self) -> Span {
-        let index = self.0.index();
-        self.ast.spans[index + 1]
-    }
-}
-
-impl<'a> Node<'a, Branch> {
-    #[inline]
-    pub fn cond_span(&self) -> Span {
-        let index = self.0.index();
-        self.ast.spans[index + 0]
-    }
-
-    #[inline]
-    pub fn body_spans(&self) -> &'a [Span] {
-        let index = 1 + self.0.index();
-        let tail_length = self.0.u24().get() as usize;
-        &self.ast.spans[index..index + tail_length]
-    }
-}
-
-impl<'a> Node<'a, TableEntry> {
-    #[inline]
-    pub fn key_span(&self) -> Span {
-        let index = self.0.index();
-        self.ast.spans[index + 0]
-    }
-
-    #[inline]
-    pub fn value_span(&self) -> Span {
-        let index = self.0.index();
-        self.ast.spans[index + 1]
-    }
-}
-
-impl<'a> std::fmt::Debug for Node<'a, Stmt> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self.kind() {
-            StmtKind::Var(node) => std::fmt::Debug::fmt(&node, f),
-            StmtKind::Loop(node) => std::fmt::Debug::fmt(&node, f),
-            StmtKind::While(node) => std::fmt::Debug::fmt(&node, f),
-            StmtKind::ForIn(node) => std::fmt::Debug::fmt(&node, f),
-            StmtKind::FuncDecl(node) => std::fmt::Debug::fmt(&node, f),
-            StmtKind::Import(node) => std::fmt::Debug::fmt(&node, f),
-            StmtKind::ImportBare(node) => std::fmt::Debug::fmt(&node, f),
-            StmtKind::StmtExpr(node) => std::fmt::Debug::fmt(&node, f),
+impl DebugNode for Node<Expr> {
+    fn fmt_node(self, ast: &Ast, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self.kind(ast) {
+            ExprKind::Range(node) => node.fmt_node(ast, f),
+            ExprKind::Return(node) => node.fmt_node(ast, f),
+            ExprKind::Break(node) => node.fmt_node(ast, f),
+            ExprKind::Continue(node) => node.fmt_node(ast, f),
+            ExprKind::IfSimple(node) => node.fmt_node(ast, f),
+            ExprKind::IfMulti(node) => node.fmt_node(ast, f),
+            ExprKind::Block(node) => node.fmt_node(ast, f),
+            ExprKind::FuncAnon(node) => node.fmt_node(ast, f),
+            ExprKind::GetVar(node) => node.fmt_node(ast, f),
+            ExprKind::SetVar(node) => node.fmt_node(ast, f),
+            ExprKind::GetField(node) => node.fmt_node(ast, f),
+            ExprKind::SetField(node) => node.fmt_node(ast, f),
+            ExprKind::GetIndex(node) => node.fmt_node(ast, f),
+            ExprKind::SetIndex(node) => node.fmt_node(ast, f),
+            ExprKind::Call(node) => node.fmt_node(ast, f),
+            ExprKind::Infix(node) => node.fmt_node(ast, f),
+            ExprKind::Prefix(node) => node.fmt_node(ast, f),
+            ExprKind::List(node) => node.fmt_node(ast, f),
+            ExprKind::Table(node) => node.fmt_node(ast, f),
+            ExprKind::Int32(node) => node.fmt_node(ast, f),
+            ExprKind::Int64(node) => node.fmt_node(ast, f),
+            ExprKind::Float32(node) => node.fmt_node(ast, f),
+            ExprKind::Float64(node) => node.fmt_node(ast, f),
+            ExprKind::Bool(node) => node.fmt_node(ast, f),
+            ExprKind::Str(node) => node.fmt_node(ast, f),
+            ExprKind::Nil(node) => node.fmt_node(ast, f),
         }
     }
 }
 
-impl<'a> std::fmt::Debug for Node<'a, Expr> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self.kind() {
-            ExprKind::Range(node) => std::fmt::Debug::fmt(&node, f),
-            ExprKind::Return(node) => std::fmt::Debug::fmt(&node, f),
-            ExprKind::Break(node) => std::fmt::Debug::fmt(&node, f),
-            ExprKind::Continue(node) => std::fmt::Debug::fmt(&node, f),
-            ExprKind::IfSimple(node) => std::fmt::Debug::fmt(&node, f),
-            ExprKind::IfMulti(node) => std::fmt::Debug::fmt(&node, f),
-            ExprKind::Block(node) => std::fmt::Debug::fmt(&node, f),
-            ExprKind::FuncAnon(node) => std::fmt::Debug::fmt(&node, f),
-            ExprKind::GetVar(node) => std::fmt::Debug::fmt(&node, f),
-            ExprKind::SetVar(node) => std::fmt::Debug::fmt(&node, f),
-            ExprKind::GetField(node) => std::fmt::Debug::fmt(&node, f),
-            ExprKind::SetField(node) => std::fmt::Debug::fmt(&node, f),
-            ExprKind::GetIndex(node) => std::fmt::Debug::fmt(&node, f),
-            ExprKind::SetIndex(node) => std::fmt::Debug::fmt(&node, f),
-            ExprKind::Call(node) => std::fmt::Debug::fmt(&node, f),
-            ExprKind::Infix(node) => std::fmt::Debug::fmt(&node, f),
-            ExprKind::Prefix(node) => std::fmt::Debug::fmt(&node, f),
-            ExprKind::List(node) => std::fmt::Debug::fmt(&node, f),
-            ExprKind::Table(node) => std::fmt::Debug::fmt(&node, f),
-            ExprKind::Int32(node) => std::fmt::Debug::fmt(&node, f),
-            ExprKind::Int64(node) => std::fmt::Debug::fmt(&node, f),
-            ExprKind::Float32(node) => std::fmt::Debug::fmt(&node, f),
-            ExprKind::Float64(node) => std::fmt::Debug::fmt(&node, f),
-            ExprKind::Bool(node) => std::fmt::Debug::fmt(&node, f),
-            ExprKind::Str(node) => std::fmt::Debug::fmt(&node, f),
-            ExprKind::Nil(node) => std::fmt::Debug::fmt(&node, f),
-        }
-    }
-}
-
-impl<'a> std::fmt::Debug for Node<'a, Root> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl DebugNode for Node<Root> {
+    fn fmt_node(self, ast: &Ast, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_tuple("Root")
-            .field(&DebugIter(self.body().iter()))
+            .field(&DebugList(ast, self.body(ast)))
             .finish()
     }
 }
 
-impl<'a> std::fmt::Debug for Node<'a, Var> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl DebugNode for Node<Var> {
+    fn fmt_node(self, ast: &Ast, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_tuple("Var")
-            .field(&self.name())
-            .field(&self.value())
+            .field(&self.name(ast).debug(ast))
+            .field(&self.value(ast).debug(ast))
             .finish()
     }
 }
 
-impl<'a> std::fmt::Debug for Node<'a, Loop> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl DebugNode for Node<Loop> {
+    fn fmt_node(self, ast: &Ast, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_tuple("Loop")
-            .field(&DebugIter(self.body().iter()))
+            .field(&DebugList(ast, self.body(ast)))
             .finish()
     }
 }
 
-impl<'a> std::fmt::Debug for Node<'a, While> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl DebugNode for Node<While> {
+    fn fmt_node(self, ast: &Ast, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_tuple("While")
-            .field(&self.cond())
-            .field(&DebugIter(self.body().iter()))
+            .field(&self.cond(ast).debug(ast))
+            .field(&DebugList(ast, self.body(ast)))
             .finish()
     }
 }
 
-impl<'a> std::fmt::Debug for Node<'a, ForIn> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl DebugNode for Node<ForIn> {
+    fn fmt_node(self, ast: &Ast, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_tuple("ForIn")
-            .field(&self.item())
-            .field(&self.iter())
-            .field(&DebugIter(self.body().iter()))
+            .field(&self.item(ast).debug(ast))
+            .field(&self.iter(ast).debug(ast))
+            .field(&DebugList(ast, self.body(ast)))
             .finish()
     }
 }
 
-impl<'a> std::fmt::Debug for Node<'a, FuncDecl> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl DebugNode for Node<FuncDecl> {
+    fn fmt_node(self, ast: &Ast, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_tuple("FuncDecl")
-            .field(&self.name())
-            .field(&self.body())
-            .field(&DebugIter(self.params().iter()))
+            .field(&self.name(ast).debug(ast))
+            .field(&self.body(ast).debug(ast))
+            .field(&DebugList(ast, self.params(ast)))
             .finish()
     }
 }
 
-impl<'a> std::fmt::Debug for Node<'a, Import> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl DebugNode for Node<Import> {
+    fn fmt_node(self, ast: &Ast, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_tuple("Import")
-            .field(&self.path())
-            .field(&DebugIter(self.items().iter()))
+            .field(&self.path(ast).debug(ast))
+            .field(&DebugList(ast, self.items(ast)))
             .finish()
     }
 }
 
-impl<'a> std::fmt::Debug for Node<'a, ImportBare> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl DebugNode for Node<ImportBare> {
+    fn fmt_node(self, ast: &Ast, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_tuple("ImportBare")
-            .field(&self.path())
-            .field(&self.binding())
+            .field(&self.path(ast).debug(ast))
+            .field(&self.binding(ast).debug(ast))
             .finish()
     }
 }
 
-impl<'a> std::fmt::Debug for Node<'a, StmtExpr> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_tuple("StmtExpr").field(&self.inner()).finish()
+impl DebugNode for Node<StmtExpr> {
+    fn fmt_node(self, ast: &Ast, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("StmtExpr")
+            .field(&self.inner(ast).debug(ast))
+            .finish()
     }
 }
 
-impl<'a> std::fmt::Debug for Node<'a, Range> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl DebugNode for Node<Range> {
+    fn fmt_node(self, ast: &Ast, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_tuple("Range")
-            .field(&self.kind())
-            .field(&self.start())
-            .field(&self.end())
+            .field(&DebugInlineWrapper(ast, self.kind(ast)))
+            .field(&self.start(ast).debug(ast))
+            .field(&self.end(ast).debug(ast))
             .finish()
     }
 }
 
-impl<'a> std::fmt::Debug for Node<'a, Return> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl DebugNode for Node<Return> {
+    fn fmt_node(self, ast: &Ast, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_tuple("Return")
-            .field(&self.value().as_option())
+            .field(&DebugOpt(ast, self.value(ast)))
             .finish()
     }
 }
 
-impl<'a> std::fmt::Debug for Node<'a, Break> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl DebugNode for Node<Break> {
+    fn fmt_node(self, ast: &Ast, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "Break")
     }
 }
 
-impl<'a> std::fmt::Debug for Node<'a, Continue> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl DebugNode for Node<Continue> {
+    fn fmt_node(self, ast: &Ast, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "Continue")
     }
 }
 
-impl<'a> std::fmt::Debug for Node<'a, IfSimple> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl DebugNode for Node<IfSimple> {
+    fn fmt_node(self, ast: &Ast, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_tuple("IfSimple")
-            .field(&self.cond())
-            .field(&self.tail().as_option())
-            .field(&DebugIter(self.body().iter()))
+            .field(&self.cond(ast).debug(ast))
+            .field(&DebugOpt(ast, self.tail(ast)))
+            .field(&DebugList(ast, self.body(ast)))
             .finish()
     }
 }
 
-impl<'a> std::fmt::Debug for Node<'a, IfMulti> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl DebugNode for Node<IfMulti> {
+    fn fmt_node(self, ast: &Ast, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_tuple("IfMulti")
-            .field(&self.tail().as_option())
-            .field(&DebugIter(self.branches().iter()))
+            .field(&DebugOpt(ast, self.tail(ast)))
+            .field(&DebugList(ast, self.branches(ast)))
             .finish()
     }
 }
 
-impl<'a> std::fmt::Debug for Node<'a, Block> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl DebugNode for Node<Block> {
+    fn fmt_node(self, ast: &Ast, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_tuple("Block")
-            .field(&DebugIter(self.body().iter()))
+            .field(&DebugList(ast, self.body(ast)))
             .finish()
     }
 }
 
-impl<'a> std::fmt::Debug for Node<'a, FuncAnon> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl DebugNode for Node<FuncAnon> {
+    fn fmt_node(self, ast: &Ast, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_tuple("FuncAnon")
-            .field(&self.name().as_option())
-            .field(&self.body())
-            .field(&DebugIter(self.params().iter()))
+            .field(&DebugOpt(ast, self.name(ast)))
+            .field(&self.body(ast).debug(ast))
+            .field(&DebugList(ast, self.params(ast)))
             .finish()
     }
 }
 
-impl<'a> std::fmt::Debug for Node<'a, GetVar> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_tuple("GetVar").field(&self.name()).finish()
+impl DebugNode for Node<GetVar> {
+    fn fmt_node(self, ast: &Ast, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("GetVar")
+            .field(&self.name(ast).debug(ast))
+            .finish()
     }
 }
 
-impl<'a> std::fmt::Debug for Node<'a, SetVar> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl DebugNode for Node<SetVar> {
+    fn fmt_node(self, ast: &Ast, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_tuple("SetVar")
-            .field(&self.op())
-            .field(&self.base())
-            .field(&self.value())
+            .field(&DebugInlineWrapper(ast, self.op(ast)))
+            .field(&self.base(ast).debug(ast))
+            .field(&self.value(ast).debug(ast))
             .finish()
     }
 }
 
-impl<'a> std::fmt::Debug for Node<'a, GetField> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl DebugNode for Node<GetField> {
+    fn fmt_node(self, ast: &Ast, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_tuple("GetField")
-            .field(&self.parent())
-            .field(&self.key())
+            .field(&self.parent(ast).debug(ast))
+            .field(&self.key(ast).debug(ast))
             .finish()
     }
 }
 
-impl<'a> std::fmt::Debug for Node<'a, SetField> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl DebugNode for Node<SetField> {
+    fn fmt_node(self, ast: &Ast, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_tuple("SetField")
-            .field(&self.op())
-            .field(&self.base())
-            .field(&self.value())
+            .field(&DebugInlineWrapper(ast, self.op(ast)))
+            .field(&self.base(ast).debug(ast))
+            .field(&self.value(ast).debug(ast))
             .finish()
     }
 }
 
-impl<'a> std::fmt::Debug for Node<'a, GetIndex> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl DebugNode for Node<GetIndex> {
+    fn fmt_node(self, ast: &Ast, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_tuple("GetIndex")
-            .field(&self.parent())
-            .field(&self.key())
+            .field(&self.parent(ast).debug(ast))
+            .field(&self.key(ast).debug(ast))
             .finish()
     }
 }
 
-impl<'a> std::fmt::Debug for Node<'a, SetIndex> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl DebugNode for Node<SetIndex> {
+    fn fmt_node(self, ast: &Ast, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_tuple("SetIndex")
-            .field(&self.op())
-            .field(&self.base())
-            .field(&self.value())
+            .field(&DebugInlineWrapper(ast, self.op(ast)))
+            .field(&self.base(ast).debug(ast))
+            .field(&self.value(ast).debug(ast))
             .finish()
     }
 }
 
-impl<'a> std::fmt::Debug for Node<'a, Call> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl DebugNode for Node<Call> {
+    fn fmt_node(self, ast: &Ast, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_tuple("Call")
-            .field(&self.callee())
-            .field(&DebugIter(self.args().iter()))
+            .field(&self.callee(ast).debug(ast))
+            .field(&DebugList(ast, self.args(ast)))
             .finish()
     }
 }
 
-impl<'a> std::fmt::Debug for Node<'a, Infix> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl DebugNode for Node<Infix> {
+    fn fmt_node(self, ast: &Ast, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_tuple("Infix")
-            .field(&self.op())
-            .field(&self.lhs())
-            .field(&self.rhs())
+            .field(&DebugInlineWrapper(ast, self.op(ast)))
+            .field(&self.lhs(ast).debug(ast))
+            .field(&self.rhs(ast).debug(ast))
             .finish()
     }
 }
 
-impl<'a> std::fmt::Debug for Node<'a, Prefix> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl DebugNode for Node<Prefix> {
+    fn fmt_node(self, ast: &Ast, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_tuple("Prefix")
-            .field(&self.op())
-            .field(&self.rhs())
+            .field(&DebugInlineWrapper(ast, self.op(ast)))
+            .field(&self.rhs(ast).debug(ast))
             .finish()
     }
 }
 
-impl<'a> std::fmt::Debug for Node<'a, List> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl DebugNode for Node<List> {
+    fn fmt_node(self, ast: &Ast, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_tuple("List")
-            .field(&DebugIter(self.items().iter()))
+            .field(&DebugList(ast, self.items(ast)))
             .finish()
     }
 }
 
-impl<'a> std::fmt::Debug for Node<'a, Table> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl DebugNode for Node<Table> {
+    fn fmt_node(self, ast: &Ast, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_tuple("Table")
-            .field(&DebugIter(self.entries().iter()))
+            .field(&DebugList(ast, self.entries(ast)))
             .finish()
     }
 }
 
-impl<'a> std::fmt::Debug for Node<'a, Int32> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_tuple("Int32").field(&self.value()).finish()
+impl DebugNode for Node<Int32> {
+    fn fmt_node(self, ast: &Ast, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("Int32")
+            .field(&DebugInlineWrapper(ast, self.value(ast)))
+            .finish()
     }
 }
 
-impl<'a> std::fmt::Debug for Node<'a, Int64> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_tuple("Int64").field(&self.id()).finish()
+impl DebugNode for Node<Int64> {
+    fn fmt_node(self, ast: &Ast, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("Int64")
+            .field(&DebugInlineWrapper(ast, self.id(ast)))
+            .finish()
     }
 }
 
-impl<'a> std::fmt::Debug for Node<'a, Float32> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_tuple("Float32").field(&self.value()).finish()
+impl DebugNode for Node<Float32> {
+    fn fmt_node(self, ast: &Ast, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("Float32")
+            .field(&DebugInlineWrapper(ast, self.value(ast)))
+            .finish()
     }
 }
 
-impl<'a> std::fmt::Debug for Node<'a, Float64> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_tuple("Float64").field(&self.id()).finish()
+impl DebugNode for Node<Float64> {
+    fn fmt_node(self, ast: &Ast, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("Float64")
+            .field(&DebugInlineWrapper(ast, self.id(ast)))
+            .finish()
     }
 }
 
-impl<'a> std::fmt::Debug for Node<'a, Bool> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_tuple("Bool").field(&self.value()).finish()
+impl DebugNode for Node<Bool> {
+    fn fmt_node(self, ast: &Ast, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("Bool")
+            .field(&DebugInlineWrapper(ast, self.value(ast)))
+            .finish()
     }
 }
 
-impl<'a> std::fmt::Debug for Node<'a, Str> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_tuple("Str").field(&self.id()).finish()
+impl DebugNode for Node<Str> {
+    fn fmt_node(self, ast: &Ast, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("Str")
+            .field(&DebugInlineWrapper(ast, self.id(ast)))
+            .finish()
     }
 }
 
-impl<'a> std::fmt::Debug for Node<'a, Nil> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl DebugNode for Node<Nil> {
+    fn fmt_node(self, ast: &Ast, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "Nil")
     }
 }
 
-impl<'a> std::fmt::Debug for Node<'a, ImportItem> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl DebugNode for Node<ImportItem> {
+    fn fmt_node(self, ast: &Ast, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_tuple("ImportItem")
-            .field(&self.name())
-            .field(&self.alias().as_option())
+            .field(&self.name(ast).debug(ast))
+            .field(&DebugOpt(ast, self.alias(ast)))
             .finish()
     }
 }
 
-impl<'a> std::fmt::Debug for Node<'a, Branch> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl DebugNode for Node<Branch> {
+    fn fmt_node(self, ast: &Ast, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_tuple("Branch")
-            .field(&self.cond())
-            .field(&DebugIter(self.body().iter()))
+            .field(&self.cond(ast).debug(ast))
+            .field(&DebugList(ast, self.body(ast)))
             .finish()
     }
 }
 
-impl<'a> std::fmt::Debug for Node<'a, TableEntry> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl DebugNode for Node<TableEntry> {
+    fn fmt_node(self, ast: &Ast, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_tuple("TableEntry")
-            .field(&self.key())
-            .field(&self.value())
+            .field(&self.key(ast).debug(ast))
+            .field(&self.value(ast).debug(ast))
             .finish()
     }
 }
 
-impl<'a> std::fmt::Debug for Node<'a, Ident> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_tuple("Ident").field(&self.id()).finish()
+impl DebugNode for Node<Ident> {
+    fn fmt_node(self, ast: &Ast, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("Ident")
+            .field(&DebugInlineWrapper(ast, self.id(ast)))
+            .finish()
     }
 }

@@ -230,7 +230,7 @@ mod private {
     use super::*;
 
     pub struct Ast {
-        root: Option<Root>,
+        root: Option<Node<Root>>,
         pub(crate) nodes: Vec<Packed>,
         pub(crate) spans: Vec<Span>,
         pub(crate) strings: Interner<StrId>,
@@ -258,15 +258,14 @@ mod private {
 
         pub(crate) fn set_root(&mut self, root: Root) {
             assert!(self.root.is_none());
-            self.root = Some(root);
+            let index = self.nodes.len() as u32;
+            self.nodes.push(root.into_packed());
+            self.spans.push(Span::empty());
+            self.root = Some(Node::new(index));
         }
 
-        pub fn root(&self) -> Node<'_, Root> {
-            let root = self.root.unwrap();
-            Node {
-                ast: self,
-                node: root,
-            }
+        pub fn root(&self) -> Node<Root> {
+            self.root.unwrap()
         }
 
         pub fn nodes(&self) -> &[Packed] {
@@ -344,18 +343,17 @@ roundtrip_u56_id!(FloatId);
 
 impl std::fmt::Debug for Ast {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        self.root().fmt(f)
+        self.root().debug(self).fmt(f)
     }
 }
 
 macro_rules! interned_node_get {
     ($ty:ty, $out:ty, $kind:ident, $what_str:literal) => {
-        impl<'a> Node<'a, $ty> {
-            pub fn get(&self) -> &'a $out {
-                self.ast
-                    .$kind
-                    .get(self.id().value)
-                    .expect(concat!($what_str, " exists in `self.ast`"))
+        impl Node<$ty> {
+            pub fn get(self, ast: &Ast) -> &$out {
+                ast.$kind
+                    .get(self.id(ast))
+                    .expect(concat!($what_str, " exists in `ast`"))
             }
         }
     };
@@ -368,13 +366,10 @@ interned_node_get!(Int64, i64, ints, "integer");
 
 macro_rules! interned_value_debug {
     ($ty:ty, $kind:ident) => {
-        impl<'a> std::fmt::Debug for ValueNode<'a, $ty> {
-            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        impl DebugInline for $ty {
+            fn fmt_inline(self, ast: &Ast, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
                 std::fmt::Debug::fmt(
-                    self.ast
-                        .$kind
-                        .get(self.value)
-                        .expect("interned value exists in `self.ast`"),
+                    ast.$kind.get(self).expect("interned value exists in `ast`"),
                     f,
                 )
             }
@@ -389,9 +384,9 @@ interned_value_debug!(FloatId, floats);
 
 macro_rules! delegate_value_debug {
     ($ty:ty) => {
-        impl<'a> std::fmt::Debug for ValueNode<'a, $ty> {
-            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-                std::fmt::Debug::fmt(&self.value, f)
+        impl DebugInline for $ty {
+            fn fmt_inline(self, _ast: &Ast, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                std::fmt::Debug::fmt(&self, f)
             }
         }
     };
