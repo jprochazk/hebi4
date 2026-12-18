@@ -333,15 +333,30 @@ fn parse_stmt_expr(p: &mut State, buf: &Bump) -> Result<Spanned<Stmt>> {
 }
 
 fn parse_expr_top_level(p: &mut State, buf: &Bump) -> Result<Spanned<Expr>> {
-    match p.kind() {
-        t![return] => parse_expr_return(p, buf),
-        t![break] => parse_expr_break(p, buf),
-        t![continue] => parse_expr_continue(p, buf),
-        t![if] => parse_expr_if(p, buf, true),
-        t![do] => parse_do_expr(p, buf),
-        t![fn] => parse_expr_func_anon(p, buf),
-        _ => parse_expr_assign(p, buf),
+    parse_expr_inner(p, buf, true)
+}
+
+fn parse_expr(p: &mut State, buf: &Bump) -> Result<Spanned<Expr>> {
+    parse_expr_inner(p, buf, false)
+}
+
+fn parse_expr_inner(parser: &mut State, buf: &Bump, is_top_level: bool) -> Result<Spanned<Expr>> {
+    let expr = match parser.kind() {
+        t![return] => parse_expr_return(parser, buf),
+        t![break] => parse_expr_break(parser, buf),
+        t![continue] => parse_expr_continue(parser, buf),
+        t![if] => parse_expr_if(parser, buf, is_top_level),
+        t![do] => parse_do_expr(parser, buf),
+        t![fn] => parse_expr_func_anon(parser, buf),
+        _ if is_top_level => return parse_expr_assign(parser, buf),
+        _ => parse_expr_bp(parser, buf, 0),
+    }?;
+
+    if !is_top_level && assign_op(parser.kind()).is_some() {
+        return error_span("assignment is only allowed as a statement", parser.span()).into();
     }
+
+    Ok(expr)
 }
 
 fn parse_expr_return(p: &mut State, buf: &Bump) -> Result<Spanned<Expr>> {
@@ -580,18 +595,25 @@ fn parse_expr_range(p: &mut State, buf: &Bump) -> Result<Spanned<Expr>> {
     Ok(p.close(node, Range { start, end, kind }).map_into())
 }
 
+#[inline]
+fn assign_op(kind: TokenKind) -> Option<AssignOp> {
+    match kind {
+        t![=] => Some(AssignOp::None),
+        t![+=] => Some(AssignOp::Add),
+        t![-=] => Some(AssignOp::Sub),
+        t![*=] => Some(AssignOp::Mul),
+        t![/=] => Some(AssignOp::Div),
+        t![%=] => Some(AssignOp::Rem),
+        _ => None,
+    }
+}
+
 fn parse_expr_assign(p: &mut State, buf: &Bump) -> Result<Spanned<Expr>> {
     let start = p.span().start();
 
-    let lhs = parse_expr(p, buf)?;
-    let op = match p.kind() {
-        t![=] => AssignOp::None,
-        t![+=] => AssignOp::Add,
-        t![-=] => AssignOp::Sub,
-        t![*=] => AssignOp::Mul,
-        t![/=] => AssignOp::Div,
-        t![%=] => AssignOp::Rem,
-        _ => return Ok(lhs),
+    let lhs = parse_expr_bp(p, buf, 0)?;
+    let Some(op) = assign_op(p.kind()) else {
+        return Ok(lhs);
     };
     p.advance(); // eat op
     let value = parse_expr(p, buf)?;
@@ -617,144 +639,87 @@ fn parse_expr_assign(p: &mut State, buf: &Bump) -> Result<Spanned<Expr>> {
     }
 }
 
-fn parse_expr(p: &mut State, buf: &Bump) -> Result<Spanned<Expr>> {
-    match p.kind() {
-        t![return] => parse_expr_return(p, buf),
-        t![break] => parse_expr_break(p, buf),
-        t![continue] => parse_expr_continue(p, buf),
-        t![if] => parse_expr_if(p, buf, false),
-        t![do] => parse_do_expr(p, buf),
-        t![fn] => parse_expr_func_anon(p, buf),
-        _ => parse_expr_infix(p, buf),
+#[inline]
+fn prefix_bp(kind: TokenKind) -> Option<(PrefixOp, u8)> {
+    match kind {
+        t![-] => Some((PrefixOp::Minus, 13)),
+        t![not] => Some((PrefixOp::Not, 13)),
+        _ => None,
     }
-}
-
-fn parse_expr_infix(p: &mut State, buf: &Bump) -> Result<Spanned<Expr>> {
-    parse_expr_or(p, buf)
 }
 
 #[inline]
-fn parse_binop<F, E>(p: &mut State, buf: &Bump, token_to_op: F, next: E) -> Result<Spanned<Expr>>
-where
-    F: Fn(TokenKind) -> Option<InfixOp>,
-    E: Fn(&mut State, &Bump) -> Result<Spanned<Expr>>,
-{
-    let mut lhs = next(p, buf)?;
-    while !p.end() {
-        let op = match token_to_op(p.kind()) {
-            Some(op) => op,
-            None => break,
-        };
-        p.advance(); // eat op
-        let rhs = next(p, buf)?;
-        lhs = Spanned::new(
-            Infix { lhs, rhs, op }.pack(&mut p.ast),
-            lhs.span.to(rhs.span),
-        )
-        .map_into();
+fn infix_bp(kind: TokenKind) -> Option<(InfixOp, u8, u8)> {
+    match kind {
+        t![or] => Some((InfixOp::Or, 1, 2)),
+        t![and] => Some((InfixOp::And, 3, 4)),
+        t![==] => Some((InfixOp::Eq, 5, 6)),
+        t![!=] => Some((InfixOp::Ne, 5, 6)),
+        t![>] => Some((InfixOp::Gt, 7, 8)),
+        t![>=] => Some((InfixOp::Ge, 7, 8)),
+        t![<] => Some((InfixOp::Lt, 7, 8)),
+        t![<=] => Some((InfixOp::Le, 7, 8)),
+        t![+] => Some((InfixOp::Add, 9, 10)),
+        t![-] => Some((InfixOp::Sub, 9, 10)),
+        t![*] => Some((InfixOp::Mul, 11, 12)),
+        t![/] => Some((InfixOp::Div, 11, 12)),
+        t![%] => Some((InfixOp::Rem, 11, 12)),
+        _ => None,
     }
+}
+
+#[inline]
+fn postfix_bp(kind: TokenKind) -> Option<u8> {
+    match kind {
+        t!["("] | t!["["] | t![.] => Some(15),
+        _ => None,
+    }
+}
+
+fn parse_expr_bp(parser: &mut State, buf: &Bump, min_bp: u8) -> Result<Spanned<Expr>> {
+    let mut lhs = if let Some((op, right_bp)) = prefix_bp(parser.kind()) {
+        let node = parser.open();
+        parser.advance();
+        let rhs = parse_expr_bp(parser, buf, right_bp)?;
+        parser.close(node, Prefix { rhs, op }).map_into()
+    } else {
+        parse_expr_primary(parser, buf)?
+    };
+
+    loop {
+        let kind = parser.kind();
+
+        if let Some(left_bp) = postfix_bp(kind) {
+            if left_bp < min_bp {
+                break;
+            }
+            lhs = match kind {
+                t!["("] => parse_expr_call(parser, buf, lhs)?,
+                t!["["] => parse_expr_index(parser, buf, lhs)?,
+                t![.] => parse_expr_field(parser, buf, lhs)?,
+                _ => unreachable!(),
+            };
+            continue;
+        }
+
+        if let Some((op, left_bp, right_bp)) = infix_bp(kind) {
+            if left_bp < min_bp {
+                break;
+            }
+            parser.advance();
+            let rhs = parse_expr_bp(parser, buf, right_bp)?;
+            lhs = Spanned::new(
+                Infix { lhs, rhs, op }.pack(&mut parser.ast),
+                lhs.span.to(rhs.span),
+            )
+            .map_into();
+            continue;
+        }
+
+        break;
+    }
+
     Ok(lhs)
-}
-
-macro_rules! token_map {
-    ($([$token:tt] => $into:expr),* $(,)*) => {
-        |tok| match tok {
-            $(t![$token] => Some($into),)*
-            _ => None,
-        }
-    };
-}
-
-fn parse_expr_or(p: &mut State, buf: &Bump) -> Result<Spanned<Expr>> {
-    let token_to_op = token_map! {
-        [or] => InfixOp::Or,
-    };
-    let next = parse_expr_and;
-    parse_binop(p, buf, token_to_op, next)
-}
-
-fn parse_expr_and(p: &mut State, buf: &Bump) -> Result<Spanned<Expr>> {
-    let token_to_op = token_map! {
-        [and] => InfixOp::And,
-    };
-    let next = parse_expr_eq;
-    parse_binop(p, buf, token_to_op, next)
-}
-
-fn parse_expr_eq(p: &mut State, buf: &Bump) -> Result<Spanned<Expr>> {
-    let token_to_op = token_map! {
-        [==] => InfixOp::Eq,
-        [!=] => InfixOp::Ne,
-    };
-    let next = parse_expr_cmp;
-    parse_binop(p, buf, token_to_op, next)
-}
-
-fn parse_expr_cmp(p: &mut State, buf: &Bump) -> Result<Spanned<Expr>> {
-    let token_to_op = token_map! {
-        [>] => InfixOp::Gt,
-        [>=] => InfixOp::Ge,
-        [<] => InfixOp::Lt,
-        [<=] => InfixOp::Le,
-    };
-    let next = parse_expr_add;
-    parse_binop(p, buf, token_to_op, next)
-}
-
-fn parse_expr_add(p: &mut State, buf: &Bump) -> Result<Spanned<Expr>> {
-    let token_to_op = token_map! {
-        [+] => InfixOp::Add,
-        [-] => InfixOp::Sub,
-    };
-    let next = parse_expr_mul;
-    parse_binop(p, buf, token_to_op, next)
-}
-
-fn parse_expr_mul(p: &mut State, buf: &Bump) -> Result<Spanned<Expr>> {
-    let token_to_op = token_map! {
-        [*] => InfixOp::Mul,
-        [/] => InfixOp::Div,
-        [%] => InfixOp::Rem,
-    };
-    let next = parse_expr_prefix;
-    parse_binop(p, buf, token_to_op, next)
-}
-
-fn parse_expr_prefix(p: &mut State, buf: &Bump) -> Result<Spanned<Expr>> {
-    let op = match p.kind() {
-        t![-] => PrefixOp::Minus,
-        t![not] => PrefixOp::Not,
-        _ => return parse_expr_postfix(p, buf),
-    };
-    let node = p.open();
-    p.advance(); // eat op
-    let rhs = parse_expr_prefix(p, buf)?;
-    Ok(p.close(node, Prefix { rhs, op }).map_into())
-}
-
-fn parse_expr_postfix(p: &mut State, buf: &Bump) -> Result<Spanned<Expr>> {
-    let expr = parse_expr_primary(p, buf)?;
-    // if !matches!(
-    //     Packed::kind(&expr.into_inner().into()),
-    //     NodeKind::GetVar
-    //         | NodeKind::GetField
-    //         | NodeKind::GetIndex
-    //         | NodeKind::Call
-    //         | NodeKind::CallObject
-    // ) {
-    //     return Ok(expr);
-    // }
-
-    let mut expr = expr;
-    while !p.end() {
-        match p.kind() {
-            t!["("] => expr = parse_expr_call(p, buf, expr)?,
-            t!["["] => expr = parse_expr_index(p, buf, expr)?,
-            t![.] => expr = parse_expr_field(p, buf, expr)?,
-            _ => break,
-        }
-    }
-    Ok(expr)
 }
 
 fn parse_expr_call(p: &mut State, buf: &Bump, callee: Spanned<Expr>) -> Result<Spanned<Expr>> {

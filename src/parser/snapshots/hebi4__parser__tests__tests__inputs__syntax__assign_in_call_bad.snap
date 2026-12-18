@@ -1,0 +1,13 @@
+---
+source: src/parser/tests.rs
+expression: snapshot
+---
+SOURCE
+//parse
+
+f(x = 0)
+
+ERROR
+assignment is only allowed as a statement
+3 |  f(x = 0)
+  |      ^
