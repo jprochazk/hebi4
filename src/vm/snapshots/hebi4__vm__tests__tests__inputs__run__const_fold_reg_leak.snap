@@ -9,5 +9,5 @@ let out = [x + (1 + 2), x == (1 < 2), x + (-5)]
 out
 }
 
-PANIC
-internal error: entered unreachable code: ICE: registers freed out of order (next=5, r=3, scope_start=1)
+OK
+[Int(13), Bool(false), Int(5)]

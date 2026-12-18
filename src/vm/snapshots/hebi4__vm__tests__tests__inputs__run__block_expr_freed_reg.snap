@@ -14,5 +14,5 @@ let a = (do {
 a
 }
 
-PANIC
-internal error: entered unreachable code: ICE: registers freed out of order (next=2, r=2, scope_start=1)
+OK
+Int(30)

@@ -111,7 +111,9 @@ pub(crate) mod opcodes;
 use beef::lean::Cow;
 use bumpalo::{Bump, collections::Vec, vec};
 use hashbrown::{HashMap, HashSet};
-use opcodes::{FnId, Imm8, Imm16, Imm16s, Imm24s, Insn, Lit, Lit8, Opcode, Reg, asm, i24};
+use opcodes::{
+    DecodedInsn, FnId, Imm8, Imm16, Imm16s, Imm24s, Insn, Lit, Lit8, Opcode, Reg, asm, i24,
+};
 use rustc_hash::FxBuildHasher;
 
 use crate::{
@@ -299,6 +301,7 @@ struct FunctionState<'a> {
 
     /// Tracking basic block boundaries
     in_block: bool,
+    last_jump_target: usize,
 
     dbg: FunctionDebug<'a>,
 }
@@ -613,11 +616,11 @@ impl ReservedRegRange {
             eprintln!("use reserved {reg:?} at {}", std::panic::Location::caller());
         }
 
-        self.next += 1;
-
         if self.next == 0 && self.start.get() != reg.get() {
             unreachable!("ICE: reserved reg range must be used before next reg alloc");
         }
+
+        self.next += 1;
 
         Ok(reg)
     }
@@ -758,33 +761,6 @@ fn free_reg_range<'a>(m: &mut State<'a>, range: RegRange) {
     }
 
     f!(m).ra.free_n(range);
-}
-
-/// If `value` is dynamic, free its register.
-#[cfg_attr(debug_assertions, track_caller)]
-fn free_value<'a>(m: &mut State<'a>, value: Value<'a>) {
-    if let ValueKind::Dynamic(reg) = value.kind {
-        #[cfg(debug_assertions)]
-        if option_env!("PRINT_REGALLOC").is_some() {
-            eprintln!(
-                "free value {:?} (variable={}) at {}",
-                value.kind,
-                reg.get() < f!(m).ra.scope_start + f!(m).ra.vars_in_scope,
-                std::panic::Location::caller(),
-            );
-        }
-
-        f!(m).ra.free(reg);
-    } else {
-        #[cfg(debug_assertions)]
-        if option_env!("PRINT_REGALLOC").is_some() {
-            eprintln!(
-                "free value {:?} at {}",
-                value.kind,
-                std::panic::Location::caller(),
-            );
-        }
-    }
 }
 
 /// If `operand` is a register, free it.
@@ -1023,7 +999,9 @@ struct BackwardLabel {
 
 impl BackwardLabel {
     fn bind(f: &mut FunctionState<'_>) -> Self {
-        Self { pos: f.code.len() }
+        let pos = f.code.len();
+        f.last_jump_target = pos;
+        Self { pos }
     }
 
     fn offset(&self, jmp_pos: usize, span: Span) -> Result<Imm24s> {
@@ -1052,6 +1030,7 @@ impl<'a> FunctionState<'a> {
             literals: Literals::new(buf),
             loop_: None,
             in_block: true,
+            last_jump_target: 0,
 
             upvalues: vec![in buf],
 
@@ -1197,11 +1176,15 @@ impl<'a> FunctionState<'a> {
                 self.leave_basic_block();
             }
 
-            // TODO(opt): what if it's a jump target?
-            // if let Some(insn) = peephole(prev_insn, insn) {
-            //     self.code[prev_insn_index] = insn;
-            //     return None;
-            // }
+            // Combine `prev_insn` and `insn` only if `insn` is not a jump target.
+            // If a jump targets `insn`, folding `insn` into `prev_insn` would
+            // leave the jump pointing past the folded instruction.
+            if self.code.len() > self.last_jump_target
+                && let Some(insn) = peephole(prev_insn, insn)
+            {
+                self.code[prev_insn_index] = insn;
+                return Some(prev_insn_index);
+            }
         }
 
         let index = self.code.len();
@@ -1216,6 +1199,7 @@ impl<'a> FunctionState<'a> {
 
     fn enter_basic_block(&mut self) {
         self.in_block = true;
+        self.last_jump_target = self.code.len();
     }
 
     fn leave_basic_block(&mut self) {
@@ -2196,6 +2180,9 @@ fn emit_stmt_expr<'a>(m: &mut State<'a>, node: Node<ast::StmtExpr>) -> Result<()
         ast::ExprKind::IfMulti(node) => {
             let _ = emit_if(m, If::Multi(node), None, false)?;
         }
+        ast::ExprKind::Block(node) => {
+            emit_stmt_list(m, node.body(m.ast))?;
+        }
         _ => {
             let _ = eval_expr(m, expr)?;
         }
@@ -2686,10 +2673,21 @@ fn eval_expr_block<'a>(
     block: Node<ast::Block>,
     dst: Option<Reg>,
 ) -> Result<Value<'a>> {
+    let out = maybe_reuse_reg(m, block.span(m.ast), dst)?;
     m.begin_scope();
-    let dst = eval_block(m, block.body(m.ast), dst)?;
+    let value = eval_block(m, block.body(m.ast), Some(out))?;
+    if !value.is_const() {
+        value_force_reg(m, value, out)?;
+    }
     m.end_scope();
-    Ok(dst)
+    if value.is_const() {
+        if dst.is_none() {
+            free_reg(m, out);
+        }
+        Ok(value)
+    } else {
+        Ok(Value::dynamic(out, value.span))
+    }
 }
 
 fn eval_expr_func<'a>(
@@ -3162,9 +3160,6 @@ fn prepare_fast_call<'a>(
         let reg = args.get(m, i)?;
         let value = eval_expr_reuse(m, value, reg)?;
         value_force_reg(m, value, reg)?;
-        if !value.is_in(reg) {
-            free_value(m, value);
-        }
     }
 
     Ok((dst, args))
@@ -3235,9 +3230,6 @@ fn eval_expr_call<'a>(
             let reg = args.get(m, i)?;
             let value = eval_expr_reuse(m, value, reg)?;
             value_force_reg(m, value, reg)?;
-            if !value.is_in(reg) {
-                free_value(m, value);
-            }
         }
 
         m.emit(
@@ -3310,21 +3302,24 @@ fn eval_expr_infix<'a>(
     }
 
     let span = node.span(m.ast);
-    let dst = maybe_reuse_reg(m, span, dst)?;
+    let out = maybe_reuse_reg(m, span, dst)?;
 
-    let lhs = eval_expr_reuse(m, node.lhs(m.ast), dst)?;
+    let lhs = eval_expr_reuse(m, node.lhs(m.ast), out)?;
     let (lhs, rhs) = if lhs.is_const() {
         let rhs = eval_expr(m, node.rhs(m.ast))?;
         if rhs.is_const() {
+            if dst.is_none() {
+                free_reg(m, out);
+            }
             return const_eval_expr_infix_arith(op, lhs, rhs, span);
         }
 
-        let lhs = value_to_operand_reuse(m, lhs, dst)?;
+        let lhs = value_to_operand_reuse(m, lhs, out)?;
         let rhs = value_to_operand(m, rhs)?;
 
         (lhs, rhs)
     } else {
-        let lhs = value_to_operand_reuse(m, lhs, dst)?;
+        let lhs = value_to_operand_reuse(m, lhs, out)?;
 
         let rhs = eval_expr(m, node.rhs(m.ast))?;
         let rhs = value_to_operand(m, rhs)?;
@@ -3332,14 +3327,14 @@ fn eval_expr_infix<'a>(
         (lhs, rhs)
     };
 
-    runtime_eval_expr_infix_arith(m, op, dst, lhs, rhs, span);
+    runtime_eval_expr_infix_arith(m, op, out, lhs, rhs, span);
 
     free_operand(m, rhs);
-    if !lhs.is_in(dst) {
+    if !lhs.is_in(out) {
         free_operand(m, lhs);
     }
 
-    Ok(Value::dynamic(dst, span))
+    Ok(Value::dynamic(out, span))
 }
 
 fn runtime_eval_expr_infix_arith<'a>(
@@ -3487,10 +3482,6 @@ fn eval_expr_infix_logical<'a>(
             value_force_reg(m, rhs, dst)?;
 
             exit.bind(f!(m))?;
-
-            if !rhs.is_in(dst) {
-                free_value(m, rhs);
-            }
         }
         Op::Or => {
             let mut exit = ForwardLabel::new(m.buf);
@@ -3510,16 +3501,8 @@ fn eval_expr_infix_logical<'a>(
             value_force_reg(m, rhs, dst)?;
 
             exit.bind(f!(m))?;
-
-            if !rhs.is_in(dst) {
-                free_value(m, rhs);
-            }
         }
         op => unreachable!("ICE: invalid op in infix logical: {op:?}"),
-    }
-
-    if !lhs.is_in(dst) {
-        free_value(m, lhs);
     }
 
     Ok(Value::dynamic(dst, span))
@@ -3533,21 +3516,24 @@ fn eval_expr_infix_comparison<'a>(
     let op = node.op(m.ast);
     let span = node.span(m.ast);
 
-    let dst = maybe_reuse_reg(m, span, dst)?;
+    let out = maybe_reuse_reg(m, span, dst)?;
 
-    let lhs = eval_expr_reuse(m, node.lhs(m.ast), dst)?;
+    let lhs = eval_expr_reuse(m, node.lhs(m.ast), out)?;
     let (lhs, rhs) = if lhs.is_const() {
         let rhs = eval_expr(m, node.rhs(m.ast))?;
         if rhs.is_const() {
+            if dst.is_none() {
+                free_reg(m, out);
+            }
             return const_eval_expr_infix_comparison(op, lhs, rhs, span);
         }
 
-        let lhs = value_to_reg_reuse(m, lhs, dst)?;
+        let lhs = value_to_reg_reuse(m, lhs, out)?;
         let rhs = value_to_reg(m, rhs)?;
 
         (lhs, rhs)
     } else {
-        let lhs = value_to_reg_reuse(m, lhs, dst)?;
+        let lhs = value_to_reg_reuse(m, lhs, out)?;
 
         let rhs = eval_expr(m, node.rhs(m.ast))?;
         let rhs = value_to_reg(m, rhs)?;
@@ -3555,14 +3541,14 @@ fn eval_expr_infix_comparison<'a>(
         (lhs, rhs)
     };
 
-    runtime_eval_expr_infix_comparison(m, op, dst, lhs, rhs, span);
+    runtime_eval_expr_infix_comparison(m, op, out, lhs, rhs, span);
 
     free_reg(m, rhs);
-    if lhs != dst {
+    if lhs != out {
         free_reg(m, lhs);
     }
 
-    Ok(Value::dynamic(dst, span))
+    Ok(Value::dynamic(out, span))
 }
 
 fn runtime_eval_expr_infix_comparison<'a>(
@@ -3652,28 +3638,31 @@ fn eval_expr_prefix<'a>(
     dst: Option<Reg>,
 ) -> Result<Value<'a>> {
     let span = node.span(m.ast);
-    let dst = maybe_reuse_reg(m, span, dst)?;
-    let rhs = eval_expr_reuse(m, node.rhs(m.ast), dst)?;
+    let out = maybe_reuse_reg(m, span, dst)?;
+    let rhs = eval_expr_reuse(m, node.rhs(m.ast), out)?;
     let op = node.op(m.ast);
 
     let result = if rhs.is_const() {
+        if dst.is_none() {
+            free_reg(m, out);
+        }
         const_eval_expr_prefix(op, rhs, span)?
     } else {
-        let rhs = value_to_reg_reuse(m, rhs, dst)?;
+        let rhs = value_to_reg_reuse(m, rhs, out)?;
 
         let insn = match op {
-            ast::PrefixOp::Minus => asm::unm(dst, rhs),
+            ast::PrefixOp::Minus => asm::unm(out, rhs),
 
-            ast::PrefixOp::Not => asm::not(dst, rhs),
+            ast::PrefixOp::Not => asm::not(out, rhs),
         };
 
         m.emit(insn, span);
 
-        if rhs != dst {
+        if rhs != out {
             free_reg(m, rhs);
         }
 
-        Value::dynamic(dst, span)
+        Value::dynamic(out, span)
     };
 
     Ok(result)
@@ -4040,6 +4029,7 @@ fn value_force_reg<'a>(m: &mut State<'a>, value: Value<'a>, dst: Reg) -> Result<
     let src = value_to_reg_reuse(m, value, dst)?;
     if src != dst {
         m.emit(asm::mov(dst, src), value.span);
+        free_reg(m, src);
     }
     Ok(())
 }
@@ -4223,10 +4213,12 @@ fn is_jump_condition(insn: Insn) -> bool {
 }
 
 fn peephole(prev_insn: Insn, insn: Insn) -> Option<Insn> {
-    use Opcode as Op;
+    match (prev_insn.into_enum(), insn.into_enum()) {
+        (DecodedInsn::Ret {}, DecodedInsn::Ret {}) => Some(prev_insn),
 
-    match (prev_insn.op(), insn.op()) {
-        (Op::Ret, Op::Ret) => Some(prev_insn),
+        // Fold `mov r0, src` followed by `ret` into `retv src`.
+        (DecodedInsn::Mov { dst, src }, DecodedInsn::Ret {}) if dst == R0 => Some(asm::retv(src)),
+
         _ => None,
     }
 }

@@ -12,5 +12,5 @@ let z = 42
 y + z + (1 + y) + z
 }
 
-PANIC
-internal error: entered unreachable code: ICE: registers freed out of order (next=5, r=5, scope_start=1)
+OK
+Int(85)
