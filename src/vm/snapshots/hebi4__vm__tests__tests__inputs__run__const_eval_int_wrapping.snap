@@ -11,5 +11,5 @@ let out = [a, b, c]
 out
 }
 
-PANIC
-attempt to add with overflow
+OK
+[Int(-9223372036854775808), Int(9223372036854775807), Int(-9223372036854775808)]

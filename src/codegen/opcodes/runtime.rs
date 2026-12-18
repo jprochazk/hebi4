@@ -406,6 +406,33 @@ declare_operand_types! {
     Imm24s(i24) = "{}",
 }
 
+impl TryFrom<Imm24s> for Imm16s {
+    type Error = std::num::TryFromIntError;
+
+    #[inline]
+    fn try_from(value: Imm24s) -> Result<Self, Self::Error> {
+        i16::try_from(value.0.get()).map(Self)
+    }
+}
+
+impl TryFrom<i64> for Imm16s {
+    type Error = std::num::TryFromIntError;
+
+    #[inline]
+    fn try_from(value: i64) -> Result<Self, Self::Error> {
+        i16::try_from(value).map(Self)
+    }
+}
+
+impl TryFrom<isize> for Imm24s {
+    type Error = ();
+
+    #[inline]
+    fn try_from(value: isize) -> Result<Self, Self::Error> {
+        i24::try_from(value).map(Self)
+    }
+}
+
 #[allow(non_snake_case)]
 #[inline(always)]
 pub(super) const fn op_abc(op: Opcode, a: u8, b: u8, c: u8) -> Insn {

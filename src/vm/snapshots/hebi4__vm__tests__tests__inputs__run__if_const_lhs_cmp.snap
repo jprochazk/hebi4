@@ -15,4 +15,4 @@ let f = if 4 > x { 1 } else { 0 }
 }
 
 OK
-[Int(0), Int(0), Int(1), Int(1), Int(1), Int(1)]
+[Int(1), Int(1), Int(1), Int(1), Int(0), Int(0)]

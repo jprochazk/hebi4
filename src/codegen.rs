@@ -956,7 +956,7 @@ impl<'a> ForwardLabel<'a> {
         let pos = f.code.len();
         let span = *f.dbg.spans.last().unwrap();
         for target in self.patch_targets {
-            let offset = i24::try_from((pos - target) as isize)
+            let offset = Imm24s::try_from((pos - target) as isize)
                 .map_err(|_| error_span("jump offset out of bounds for i24", span))?;
 
             let span = f.dbg.spans[target];
@@ -964,7 +964,7 @@ impl<'a> ForwardLabel<'a> {
             let Opcode::Jmp = insn.op() else {
                 unreachable!("ICE: invalid label referree ({:?})", insn.op());
             };
-            *insn = asm::jmp(unsafe { Imm24s::new_unchecked(offset) });
+            *insn = asm::jmp(offset);
         }
 
         Ok(())
@@ -1001,7 +1001,7 @@ impl BasicForwardLabel {
             return Ok(());
         };
 
-        let offset = i24::try_from((pos - target) as isize)
+        let offset = Imm24s::try_from((pos - target) as isize)
             .map_err(|_| error_span("jump offset out of bounds for i24", span))?;
 
         let span = f.dbg.spans[target];
@@ -1009,7 +1009,7 @@ impl BasicForwardLabel {
         let Opcode::Jmp = insn.op() else {
             unreachable!("ICE: invalid label referree ({:?})", insn.op());
         };
-        *insn = asm::jmp(unsafe { Imm24s::new_unchecked(offset) });
+        *insn = asm::jmp(offset);
 
         Ok(())
     }
@@ -1027,9 +1027,8 @@ impl BackwardLabel {
     }
 
     fn offset(&self, jmp_pos: usize, span: Span) -> Result<Imm24s> {
-        let offset = i24::try_from((self.pos as isize) - (jmp_pos as isize))
-            .map_err(|_| error_span("jump offset exceeds u24::MAX", span))?;
-        Ok(unsafe { Imm24s::new_unchecked(offset) })
+        Imm24s::try_from((self.pos as isize) - (jmp_pos as isize))
+            .map_err(|_| error_span("jump offset exceeds u24::MAX", span))
     }
 }
 
@@ -2031,10 +2030,9 @@ fn emit_stmt_for_range<'a>(
     let span = iter_span;
     let pos = f!(m).code.len();
     let offset = condition_label.offset(pos, span)?;
-    if offset.get().get() >= i16::MAX as i32 {
+    let Ok(offset) = Imm16s::try_from(offset) else {
         return error_span("jump offset is too large", span).into();
-    }
-    let offset = unsafe { Imm16s::new_unchecked(offset.get().get() as i16) };
+    };
     m.emit(asm::forloop(control, offset), span);
 
     m.end_loop(prev_loop)?;
@@ -2555,10 +2553,11 @@ fn emit_if_cond_inner<'a>(
             let lhs = eval_expr_reuse(m, node.lhs(m.ast), dst)?;
             let rhs = eval_expr(m, rhs_node)?;
 
-            // put whichever side is const on the rhs
-            let (lhs, rhs) = if rhs.is_const() {
-                (lhs, rhs)
-            } else if lhs.is_const() {
+            // opt: put the const operand on the rhs so we can use
+            //      specialized eq/ne instructions.
+            // TODO(opt): add similar instructions for bounds checks.
+            //            the operator must be swapped (e.g. `<` to `>`) when swapping operands!
+            let (lhs, rhs) = if op.is_eq() && !rhs.is_const() && lhs.is_const() {
                 (rhs, lhs)
             } else {
                 (lhs, rhs)
@@ -2614,7 +2613,7 @@ fn emit_if_cond_inner<'a>(
         }
 
         ast::ExprKind::Prefix(node) if node.op(m.ast) == ast::PrefixOp::Not => {
-            emit_if_cond_inner(m, node.rhs(m.ast), dst, true, targets)
+            emit_if_cond_inner(m, node.rhs(m.ast), dst, !negated, targets)
         }
 
         _ => emit_if_cond_generic(m, node, dst, negated, targets),
@@ -2923,7 +2922,8 @@ fn eval_expr_set_field<'a>(
             ast::AssignOp::Sub => ast::InfixOp::Sub,
             ast::AssignOp::Mul => ast::InfixOp::Mul,
             ast::AssignOp::Div => ast::InfixOp::Div,
-            _ => unreachable!("ICE: assign op none"),
+            ast::AssignOp::Rem => ast::InfixOp::Rem,
+            ast::AssignOp::None => unreachable!("ICE: assign op none"),
         };
         runtime_eval_expr_infix_arith(m, op, lhs, Operand::Reg(lhs), rhs, span);
 
@@ -3007,7 +3007,8 @@ fn eval_expr_set_index<'a>(
             ast::AssignOp::Sub => ast::InfixOp::Sub,
             ast::AssignOp::Mul => ast::InfixOp::Mul,
             ast::AssignOp::Div => ast::InfixOp::Div,
-            _ => unreachable!("ICE: assign op none"),
+            ast::AssignOp::Rem => ast::InfixOp::Rem,
+            ast::AssignOp::None => unreachable!("ICE: assign op none"),
         };
         runtime_eval_expr_infix_arith(m, op, lhs, Operand::Reg(lhs), rhs, span);
 
@@ -3355,15 +3356,15 @@ fn const_eval_expr_infix_arith<'a>(
         fn(f64n, f64n) -> f64n,
         &'static str,
     ) = match op {
-        Op::Add => (|a, b| Ok(a + b), |a, b| a + b, "+"),
-        Op::Sub => (|a, b| Ok(a - b), |a, b| a - b, "-"),
-        Op::Mul => (|a, b| Ok(a * b), |a, b| a * b, "*"),
+        Op::Add => (|a, b| Ok(a.wrapping_add(b)), |a, b| a + b, "+"),
+        Op::Sub => (|a, b| Ok(a.wrapping_sub(b)), |a, b| a - b, "-"),
+        Op::Mul => (|a, b| Ok(a.wrapping_mul(b)), |a, b| a * b, "*"),
         Op::Div => (
             |a: i64, b: i64| {
                 if b == 0 {
                     Err("evaluation would fail: cannot divide by zero")
                 } else {
-                    Ok(a / b)
+                    Ok(a.wrapping_div(b))
                 }
             },
             |a, b| a / b,
@@ -3374,7 +3375,7 @@ fn const_eval_expr_infix_arith<'a>(
                 if b == 0 {
                     Err("evaluation would fail: cannot divide by zero")
                 } else {
-                    Ok(a % b)
+                    Ok(a.wrapping_rem(b))
                 }
             },
             |a, b| a % b,
@@ -3655,7 +3656,7 @@ fn const_eval_expr_prefix<'a>(op: ast::PrefixOp, rhs: Value<'a>, span: Span) -> 
                 )
                 .into();
             }
-            V::Int(v) => Value::int(-v, span),
+            V::Int(v) => Value::int(v.wrapping_neg(), span),
             V::Float(v) => Value::float(f64n::new(-v.get()), span),
             V::Str(_) => {
                 return error_span(
@@ -3876,9 +3877,8 @@ fn int_to_operand<'a>(
 fn int_to_reg<'a>(m: &mut State<'a>, value: i64, span: Span, dst: Option<Reg>) -> Result<Reg> {
     let dst = maybe_reuse_reg(m, span, dst)?;
     // emit it as a load, use the register
-    if value <= i16::MAX as i64 {
-        let v = unsafe { Imm16s::new_unchecked(value as i16) };
-        m.emit(asm::lsmi(dst, v), span);
+    if let Ok(value) = Imm16s::try_from(value) {
+        m.emit(asm::lsmi(dst, value), span);
     } else {
         let id = f!(m).literals.i64(value, span)?;
         m.emit(asm::lint(dst, id), span);

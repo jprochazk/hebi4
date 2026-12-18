@@ -12,5 +12,5 @@ let out = [t.a, l[0]]
 out
 }
 
-PANIC
-internal error: entered unreachable code: ICE: assign op none
+OK
+[Int(1), Int(1)]
