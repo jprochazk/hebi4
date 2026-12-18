@@ -1,10 +1,16 @@
-use std::{fmt::Write as _, fs::read_to_string, path::Path};
+use std::{
+    fmt::Write as _,
+    fs::read_to_string,
+    panic::{AssertUnwindSafe, catch_unwind},
+    path::Path,
+};
 
 use super::Hebi;
 use crate::{
     error::Result,
     gc::GcPtr,
     module::{NativeModule, f},
+    panic_message,
     value::{ModuleProto, ValueRaw},
     vm::Stdio,
 };
@@ -239,28 +245,20 @@ fn run(path: &Path) {
     } else {
         &format!("do {{\n{input}\n}}")
     };
-    let module = module(input);
-    let native_modules = native_modules();
+    let snapshot1 = match catch_unwind(AssertUnwindSafe(|| {
+        let module = module(input);
+        let native_modules = native_modules();
 
-    let mut vm = vm();
-    for module in native_modules {
-        vm.register(&module);
-    }
+        let mut vm = vm();
+        for module in native_modules {
+            vm.register(&module);
+        }
 
-    let loaded_module = vm.load(&module);
+        let loaded_module = vm.load(&module);
 
-    // run each code snippet twice using the same VM,
-    // ensuring it has the same result.
-    let (snapshot1, failure1) = snapshot(
-        input,
-        vm.run(loaded_module),
-        &mut vm,
-        &module,
-        loaded_module,
-    );
-
-    if option_env!("NO_RUN_TWICE").is_none() {
-        let (snapshot2, failure2) = snapshot(
+        // run each code snippet twice using the same VM,
+        // ensuring it has the same result.
+        let run1 = snapshot(
             input,
             vm.run(loaded_module),
             &mut vm,
@@ -268,9 +266,29 @@ fn run(path: &Path) {
             loaded_module,
         );
 
-        assert_eq!(snapshot1, snapshot2);
-        assert_eq!(failure1, failure2);
-    }
+        let run2 = if option_env!("NO_RUN_TWICE").is_none() {
+            Some(snapshot(
+                input,
+                vm.run(loaded_module),
+                &mut vm,
+                &module,
+                loaded_module,
+            ))
+        } else {
+            None
+        };
+
+        (run1, run2)
+    })) {
+        Ok(((snapshot1, failure1), run2)) => {
+            if let Some((snapshot2, failure2)) = run2 {
+                assert_eq!(snapshot1, snapshot2);
+                assert_eq!(failure1, failure2);
+            }
+            snapshot1
+        }
+        Err(payload) => format!("SOURCE\n{input}\n\nPANIC\n{}", panic_message(payload)),
+    };
 
     #[cfg(not(miri))]
     {

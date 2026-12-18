@@ -1,7 +1,11 @@
-use std::{fs::read_to_string, path::Path};
+use std::{
+    fs::read_to_string,
+    panic::{AssertUnwindSafe, catch_unwind},
+    path::Path,
+};
 
 use super::emit;
-use crate::{codegen::EmitOptions, parser::parse, token::tokenize};
+use crate::{codegen::EmitOptions, panic_message, parser::parse, token::tokenize};
 
 struct Options {
     emit: EmitOptions,
@@ -50,17 +54,23 @@ fn emitter(path: &Path) {
         &format!("do {{\n{input}\n}}")
     };
 
-    let tokens = tokenize(input);
-    let ast = match parse(&tokens) {
-        Ok(ast) => ast,
-        Err(err) => {
-            panic!("{}", err.render(input));
-        }
-    };
-    let (snapshot, failure) = match emit("test".into(), &ast, options.emit) {
-        Ok(m) => (format!("SOURCE\n{input}\n\nOK\n{}", m.disasm(input)), false),
-        Err(err) => (
+    let (snapshot, failure) = match catch_unwind(AssertUnwindSafe(|| {
+        let tokens = tokenize(input);
+        let ast = match parse(&tokens) {
+            Ok(ast) => ast,
+            Err(err) => {
+                panic!("{}", err.render(input));
+            }
+        };
+        emit("test".into(), &ast, options.emit)
+    })) {
+        Ok(Ok(m)) => (format!("SOURCE\n{input}\n\nOK\n{}", m.disasm(input)), false),
+        Ok(Err(err)) => (
             format!("SOURCE\n{input}\n\nERROR\n{}", err.render(input)),
+            true,
+        ),
+        Err(payload) => (
+            format!("SOURCE\n{input}\n\nPANIC\n{}", panic_message(payload)),
             true,
         ),
     };

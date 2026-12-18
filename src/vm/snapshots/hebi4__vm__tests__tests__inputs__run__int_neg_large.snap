@@ -1,0 +1,16 @@
+---
+source: src/vm/tests.rs
+expression: snapshot
+---
+SOURCE
+do {
+let a = -32768
+let b = -32769
+let c = -40000
+let d = -100000
+let out = [a, b, c, d]
+out
+}
+
+OK
+[Int(-32768), Int(32767), Int(25536), Int(31072)]

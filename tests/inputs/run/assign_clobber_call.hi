@@ -1,0 +1,5 @@
+fn add1(n) { n + 1 }
+fn get_fn() { add1 }
+let x = 10
+x = get_fn()(x)
+x

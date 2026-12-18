@@ -1,0 +1,16 @@
+---
+source: src/vm/tests.rs
+expression: snapshot
+---
+SOURCE
+do {
+fn f(a) {
+  if a - 5 {
+    return 2
+  }
+}
+f(5)
+}
+
+OK
+Int(0)

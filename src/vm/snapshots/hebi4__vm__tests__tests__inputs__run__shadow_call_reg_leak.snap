@@ -1,0 +1,16 @@
+---
+source: src/vm/tests.rs
+expression: snapshot
+---
+SOURCE
+do {
+fn f() { 1 }
+let x = 0
+let y = 0
+let x = f()
+let z = 42
+y + z + (1 + y) + z
+}
+
+PANIC
+internal error: entered unreachable code: ICE: registers freed out of order (next=5, r=5, scope_start=1)

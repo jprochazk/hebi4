@@ -1,0 +1,12 @@
+---
+source: src/vm/tests.rs
+expression: snapshot
+---
+SOURCE
+//module
+let x = 1
+x = 42
+x
+
+OK
+Int(1)

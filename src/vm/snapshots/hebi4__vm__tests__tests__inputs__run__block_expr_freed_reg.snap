@@ -1,0 +1,18 @@
+---
+source: src/vm/tests.rs
+expression: snapshot
+---
+SOURCE
+do {
+let a = (do {
+  let x = 10
+  x
+}) + (do {
+  let y = 20
+  y
+})
+a
+}
+
+PANIC
+internal error: entered unreachable code: ICE: registers freed out of order (next=2, r=2, scope_start=1)

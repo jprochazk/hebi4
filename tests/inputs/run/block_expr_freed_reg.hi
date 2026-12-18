@@ -1,0 +1,8 @@
+let a = (do {
+  let x = 10
+  x
+}) + (do {
+  let y = 20
+  y
+})
+a

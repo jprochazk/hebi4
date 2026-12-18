@@ -1,0 +1,8 @@
+let x = 5
+let a = if 0 < x { 1 } else { 0 }
+let b = if 10 > x { 1 } else { 0 }
+let c = if 5 <= x { 1 } else { 0 }
+let d = if 5 >= x { 1 } else { 0 }
+let e = if 6 < x { 1 } else { 0 }
+let f = if 4 > x { 1 } else { 0 }
+[a, b, c, d, e, f]

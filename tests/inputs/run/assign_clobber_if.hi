@@ -1,0 +1,4 @@
+fn is_zero(n) { n == 0 }
+let x = 10
+x = if is_zero(x) { x + 1 } else { x + 2 }
+x

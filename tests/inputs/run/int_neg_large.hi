@@ -1,0 +1,6 @@
+let a = -32768
+let b = -32769
+let c = -40000
+let d = -100000
+let out = [a, b, c, d]
+out

@@ -1,0 +1,15 @@
+---
+source: src/vm/tests.rs
+expression: snapshot
+---
+SOURCE
+do {
+let a = 9223372036854775807 + 1
+let b = -9223372036854775807 - 2
+let c = (-9223372036854775807 - 1) / -1
+let out = [a, b, c]
+out
+}
+
+PANIC
+attempt to add with overflow

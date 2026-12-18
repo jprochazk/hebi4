@@ -1,0 +1,6 @@
+let x = 1
+let set = fn() {
+  x = 42
+}
+set()
+x

@@ -1,0 +1,16 @@
+---
+source: src/vm/tests.rs
+expression: snapshot
+---
+SOURCE
+do {
+let x = 1
+let set = fn() {
+  x = 42
+}
+set()
+x
+}
+
+OK
+Int(1)

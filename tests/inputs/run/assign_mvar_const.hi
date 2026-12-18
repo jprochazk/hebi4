@@ -1,0 +1,4 @@
+//module
+let x = 1
+x = 42
+x

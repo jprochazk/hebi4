@@ -1,7 +1,11 @@
-use std::{fs::read_to_string, path::Path};
+use std::{
+    fs::read_to_string,
+    panic::{AssertUnwindSafe, catch_unwind},
+    path::Path,
+};
 
 use super::parse;
-use crate::token::tokenize;
+use crate::{panic_message, token::tokenize};
 
 #[glob_test::glob("../../tests/inputs/syntax/*.hi")]
 fn parser(path: &Path) {
@@ -9,11 +13,17 @@ fn parser(path: &Path) {
     let input = input.trim();
     let emit_snapshot = input.starts_with("//") && input.lines().next().unwrap().contains("parse");
 
-    let tokens = tokenize(input);
-    let (snapshot, failure) = match parse(&tokens) {
-        Ok(ast) => (format!("SOURCE\n{input}\n\nOK\n{ast:#?}"), false),
-        Err(err) => (
+    let (snapshot, failure) = match catch_unwind(AssertUnwindSafe(|| {
+        let tokens = tokenize(input);
+        parse(&tokens)
+    })) {
+        Ok(Ok(ast)) => (format!("SOURCE\n{input}\n\nOK\n{ast:#?}"), false),
+        Ok(Err(err)) => (
             format!("SOURCE\n{input}\n\nERROR\n{}", err.render(input)),
+            true,
+        ),
+        Err(payload) => (
+            format!("SOURCE\n{input}\n\nPANIC\n{}", panic_message(payload)),
             true,
         ),
     };

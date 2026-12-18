@@ -62,3 +62,14 @@ const _: () = assert!(
     cfg!(target_endian = "little"),
     "only little-endian architectures are supported"
 );
+
+#[cfg(test)]
+pub(crate) fn panic_message(payload: Box<dyn std::any::Any + Send>) -> String {
+    if let Some(msg) = payload.downcast_ref::<&str>() {
+        (*msg).to_string()
+    } else if let Some(msg) = payload.downcast_ref::<String>() {
+        msg.clone()
+    } else {
+        "<non-string panic payload>".to_string()
+    }
+}
