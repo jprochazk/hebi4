@@ -11,44 +11,5 @@ x = get_fn()(x)
 x
 }
 
-ERROR
-type mismatch
-2 |  fn add1(n) { n + 1 }
-  |               ^^^^^
-
-
-DISASM:
-
-.fn @main
-  params 0
-  stack 5
-  .locals
-    add1 = r1
-    get_fn = r2
-    x = r3
-  .code
-  0  lclosure r1, l0   ; add1, uv=0
-  1  lclosure r2, l1   ; get_fn, uv=1
-  2  lsmi r3, 10
-  3  call r3, r2, 0   ; dyn
-  4  mov r4, r3
-  5  call r3, r3, 1   ; dyn
-  6  retv r3
-
-.fn add1
-  params 1
-  stack 2
-  .locals
-    n = r1
-  .code
-  0  add r0, r1, 1
-  1  ret
-
-.fn get_fn
-  params 0
-  stack 1
-  .upvalues
-    add1 = r1
-  .code
-  0  luv r0, u0
-  1  ret
+OK
+Int(11)

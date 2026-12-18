@@ -10,38 +10,5 @@ x = if is_zero(x) { x + 1 } else { x + 2 }
 x
 }
 
-ERROR
-type mismatch
-4 |  x = if is_zero(x) { x + 1 } else { x + 2 }
-  |                                     ^^^^^
-
-
-DISASM:
-
-.fn @main
-  params 0
-  stack 4
-  .locals
-    is_zero = r1
-    x = r2
-  .code
-   0  lclosure r1, l0   ; is_zero, uv=0
-   1  lsmi r2, 10
-   2  mov r3, r2
-   3  call r2, r1, 1   ; dyn
-   4  istrue r2
-   5  jmp 3   ; to 8
-   6  add r2, r2, 1
-   7  jmp 2   ; to 9
-   8  add r2, r2, 2
-   9  retv r2
-
-.fn is_zero
-  params 1
-  stack 3
-  .locals
-    n = r1
-  .code
-  0  lsmi r2, 0
-  1  iseqv r0, r1, r2
-  2  ret
+OK
+Int(12)

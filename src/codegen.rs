@@ -1848,8 +1848,7 @@ fn emit_stmt_var<'a>(m: &mut State<'a>, var: Node<ast::Var>) -> Result<()> {
 
     if let Some(dst) = dst {
         // variable shadowing, reuse `reg`
-        let value = eval_expr_reuse(m, value_node, dst)?;
-        value_force_reg(m, value, dst)?;
+        eval_expr_to_live_var(m, value_node, name.get(m.ast), dst)?;
         let _ = m.declare_local_in(name.get(m.ast), dst, name.span(m.ast), Mutable)?;
     } else {
         // fresh variable in some local scope
@@ -2834,8 +2833,7 @@ fn eval_expr_set_var<'a>(
                 return error_span("cannot assign to immutable binding", span).into();
             }
             Symbol::Local { reg, .. } => {
-                let value = eval_expr_reuse(m, set.value(m.ast), reg)?;
-                value_force_reg(m, value, reg)?;
+                eval_expr_to_live_var(m, set.value(m.ast), base_name.get(m.ast), reg)?;
             }
             Symbol::Upvalue { idx, .. } => {
                 let value = eval_expr(m, set.value(m.ast))?;
@@ -4032,6 +4030,161 @@ fn value_force_reg<'a>(m: &mut State<'a>, value: Value<'a>, dst: Reg) -> Result<
         free_reg(m, src);
     }
     Ok(())
+}
+
+/// Evaluates `expr` and stores its result into `dst`, where `dst` is an active local.
+fn eval_expr_to_live_var<'a>(
+    m: &mut State<'a>,
+    expr: Node<ast::Expr>,
+    name: &str,
+    dst: Reg,
+) -> Result<()> {
+    let value = if can_reuse_var(m, expr, name)? {
+        eval_expr_reuse(m, expr, dst)?
+    } else {
+        eval_expr(m, expr)?
+    };
+    value_force_reg(m, value, dst)
+}
+
+fn can_reuse_var<'a>(m: &mut State<'a>, expr: Node<ast::Expr>, name: &str) -> Result<bool> {
+    let ast = m.ast;
+    match expr.kind(ast) {
+        // `x = <var>`
+        ast::ExprKind::GetVar(_) => Ok(true),
+
+        // `x = <expr> <op> <expr>`, excluding `and`/`or`
+        ast::ExprKind::Infix(node) if !node.op(ast).is_logical() => {
+            Ok(!expr_reads_var(ast, node.rhs(ast), name) && can_reuse_var(m, node.lhs(ast), name)?)
+        }
+
+        // `x = <op> <expr>`,
+        ast::ExprKind::Prefix(node) => can_reuse_var(m, node.rhs(ast), name),
+
+        // `x = <expr>.<field>`, `field` is irrelevant
+        ast::ExprKind::GetField(node) => can_reuse_var(m, node.parent(ast), name),
+
+        // `x = <expr>[<key>]`
+        ast::ExprKind::GetIndex(node) => {
+            Ok(!expr_reads_var(ast, node.key(ast), name)
+                && can_reuse_var(m, node.parent(ast), name)?)
+        }
+
+        // `x = <expr>(<...args>)`
+        ast::ExprKind::Call(node) => {
+            // Only OK if this call won't require writing to `dst` before evaluating call args.
+            if let ast::ExprKind::GetVar(var) = node.callee(ast).kind(ast) {
+                let callee_name = var.name(ast);
+                if matches!(
+                    m.resolve(callee_name.get(ast), callee_name.span(ast))?,
+                    Some(
+                        Symbol::Local { .. }
+                            | Symbol::Function { .. }
+                            | Symbol::HostFunction { .. }
+                    )
+                ) {
+                    return Ok(true);
+                }
+            }
+            Ok(can_reuse_var(m, node.callee(ast), name)?
+                && !node
+                    .args(ast)
+                    .into_iter()
+                    .any(|arg| expr_reads_var(ast, arg, name)))
+        }
+        _ => Ok(!expr_reads_var(ast, expr, name)),
+    }
+}
+
+fn expr_reads_var(ast: &Ast, expr: Node<ast::Expr>, name: &str) -> bool {
+    match expr.kind(ast) {
+        ast::ExprKind::GetVar(node) => node.name(ast).get(ast) == name,
+        ast::ExprKind::SetVar(node) => {
+            node.base(ast).name(ast).get(ast) == name || expr_reads_var(ast, node.value(ast), name)
+        }
+        ast::ExprKind::GetField(node) => expr_reads_var(ast, node.parent(ast), name),
+        ast::ExprKind::SetField(node) => {
+            expr_reads_var(ast, node.base(ast).parent(ast), name)
+                || expr_reads_var(ast, node.value(ast), name)
+        }
+        ast::ExprKind::GetIndex(node) => {
+            expr_reads_var(ast, node.parent(ast), name) || expr_reads_var(ast, node.key(ast), name)
+        }
+        ast::ExprKind::SetIndex(node) => {
+            expr_reads_var(ast, node.base(ast).parent(ast), name)
+                || expr_reads_var(ast, node.base(ast).key(ast), name)
+                || expr_reads_var(ast, node.value(ast), name)
+        }
+        ast::ExprKind::Call(node) => {
+            expr_reads_var(ast, node.callee(ast), name)
+                || node
+                    .args(ast)
+                    .into_iter()
+                    .any(|arg| expr_reads_var(ast, arg, name))
+        }
+        ast::ExprKind::Infix(node) => {
+            expr_reads_var(ast, node.lhs(ast), name) || expr_reads_var(ast, node.rhs(ast), name)
+        }
+        ast::ExprKind::Prefix(node) => expr_reads_var(ast, node.rhs(ast), name),
+        ast::ExprKind::List(node) => node
+            .items(ast)
+            .into_iter()
+            .any(|item| expr_reads_var(ast, item, name)),
+        ast::ExprKind::Table(node) => node
+            .entries(ast)
+            .into_iter()
+            .any(|entry| expr_reads_var(ast, entry.value(ast), name)),
+        ast::ExprKind::IfSimple(node) => {
+            expr_reads_var(ast, node.cond(ast), name)
+                || stmt_list_reads_var(ast, node.body(ast), name)
+                || node
+                    .tail(ast)
+                    .is_some_and(|tail| stmt_list_reads_var(ast, tail.body(ast), name))
+        }
+        ast::ExprKind::IfMulti(node) => {
+            node.branches(ast).into_iter().any(|branch| {
+                expr_reads_var(ast, branch.cond(ast), name)
+                    || stmt_list_reads_var(ast, branch.body(ast), name)
+            }) || node
+                .tail(ast)
+                .is_some_and(|tail| stmt_list_reads_var(ast, tail.body(ast), name))
+        }
+        ast::ExprKind::Block(node) => stmt_list_reads_var(ast, node.body(ast), name),
+        ast::ExprKind::FuncAnon(node) => stmt_list_reads_var(ast, node.body(ast).body(ast), name),
+        ast::ExprKind::Return(node) => node
+            .value(ast)
+            .is_some_and(|val| expr_reads_var(ast, val, name)),
+        ast::ExprKind::Range(node) => {
+            expr_reads_var(ast, node.start(ast), name) || expr_reads_var(ast, node.end(ast), name)
+        }
+        ast::ExprKind::Break(_)
+        | ast::ExprKind::Continue(_)
+        | ast::ExprKind::Int32(_)
+        | ast::ExprKind::Int64(_)
+        | ast::ExprKind::Float32(_)
+        | ast::ExprKind::Float64(_)
+        | ast::ExprKind::Bool(_)
+        | ast::ExprKind::Str(_)
+        | ast::ExprKind::Nil(_) => false,
+    }
+}
+
+fn stmt_list_reads_var(ast: &Ast, list: NodeList<Stmt>, name: &str) -> bool {
+    list.into_iter().any(|stmt| match stmt.kind(ast) {
+        ast::StmtKind::Var(node) => expr_reads_var(ast, node.value(ast), name),
+        ast::StmtKind::Loop(node) => stmt_list_reads_var(ast, node.body(ast), name),
+        ast::StmtKind::While(node) => {
+            expr_reads_var(ast, node.cond(ast), name)
+                || stmt_list_reads_var(ast, node.body(ast), name)
+        }
+        ast::StmtKind::ForIn(node) => {
+            expr_reads_var(ast, node.iter(ast), name)
+                || stmt_list_reads_var(ast, node.body(ast), name)
+        }
+        ast::StmtKind::FuncDecl(node) => stmt_list_reads_var(ast, node.body(ast).body(ast), name),
+        ast::StmtKind::StmtExpr(node) => expr_reads_var(ast, node.inner(ast), name),
+        ast::StmtKind::Import(_) | ast::StmtKind::ImportBare(_) => false,
+    })
 }
 
 fn emit_forward_jmp<'a>(m: &mut State<'a>, span: Span, label: &mut ForwardLabel<'a>) {

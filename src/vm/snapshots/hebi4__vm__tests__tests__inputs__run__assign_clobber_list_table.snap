@@ -12,39 +12,5 @@ let out = [x[0], x[1], y.a, y.b]
 out
 }
 
-ERROR
-type mismatch
-3 |  x = [x, x + 1]
-  |          ^^^^^
-
-
-DISASM:
-
-.fn @main
-  params 0
-  stack 5
-  .locals
-    x = r1
-    y = r2
-    out = r3
-  .code
-   0  lsmi r1, 10
-   1  llist r1, 2
-   2  sidxn r1, 0, r1
-   3  add r2, r1, 1
-   4  sidxn r1, 1, r2
-   5  lsmi r2, 20
-   6  ltable r2, 2
-   7  skeyc r2, "a", r2
-   8  add r3, r2, 1
-   9  skeyc r2, "b", r3
-  10  llist r3, 4
-  11  lidxn r4, r1, 0
-  12  sidxn r3, 0, r4
-  13  lidxn r4, r1, 1
-  14  sidxn r3, 1, r4
-  15  lkeyc r4, r2, "a"
-  16  sidxn r3, 2, r4
-  17  lkeyc r4, r2, "b"
-  18  sidxn r3, 3, r4
-  19  retv r3
+OK
+[Int(10), Int(11), Int(20), Int(21)]
