@@ -1,52 +1,55 @@
-use std::{marker::PhantomData, rc::Rc};
+use std::{marker::PhantomData, ptr::NonNull, rc::Rc};
 
 use crate::{
     Error,
-    codegen::opcodes::{Reg, Sp, Vm},
+    codegen::opcodes::{Reg, Vm},
     error::{Result, error, error_span},
     module::{Value, native::TryIntoHebiArgs},
     span::Span,
-    value::{ExternAny, List, Str, Table, external::ExternData},
+    value::Str,
     vm::{
-        CallFrame, Invariant, Stdio, VmError, dispatch_loop,
-        gc::{AnyId, Escaper, Heap, Id, Local, LocalSlot, Managed, ValueSlot},
+        CallFrame, Invariant, Stdio, VmError, VmState, dispatch_loop,
+        gc::{EscapeSlot, Heap, Id, MarkQueue, Scope, ScopeInternal},
         maybe_grow_stack, prepare_call, prepare_closure_call,
         value::ValueRaw,
     },
 };
 
-pub(crate) struct HandleScopeGuard {
-    vm: Vm,
+pub(crate) struct HandleScopeGuard<'a> {
+    vm: &'a mut VmState,
     base_depth: usize,
 }
 
-impl HandleScopeGuard {
+impl<'a> HandleScopeGuard<'a> {
     #[inline]
-    pub(crate) fn enter(vm: Vm) -> Self {
-        let base_depth = unsafe { (*vm.heap()).handle_depth() };
+    pub(crate) fn enter(vm: &'a mut VmState) -> Self {
+        let base_depth = vm.heap.handle_depth();
         Self { vm, base_depth }
     }
-}
 
-impl Drop for HandleScopeGuard {
     #[inline]
-    fn drop(&mut self) {
-        unsafe {
-            (*self.vm.heap()).truncate_handles(self.base_depth);
-        }
+    pub(crate) fn context<'b>(&'b mut self, stack_base: usize, nargs: u8) -> Context<'b> {
+        Context::new(self.vm, stack_base, nargs)
     }
 }
 
-/// Execution context passed to host functions, branded with handle-scope lifetime `'a`.
+impl Drop for HandleScopeGuard<'_> {
+    #[inline]
+    fn drop(&mut self) {
+        self.vm.heap.truncate_handles(self.base_depth);
+    }
+}
+
+/// Execution context passed to host functions.
 pub struct Context<'a> {
-    vm: Vm,
+    vm: &'a mut VmState,
     stack_base: usize,
     nargs: u8,
     _lifetime: Invariant<'a>,
 }
 
 impl<'a> Context<'a> {
-    pub(crate) fn new(vm: Vm, stack_base: usize, nargs: u8) -> Self {
+    pub(crate) fn new(vm: &'a mut VmState, stack_base: usize, nargs: u8) -> Self {
         Self {
             vm,
             stack_base,
@@ -65,153 +68,73 @@ impl<'a> Context<'a> {
         let mut args = [const { ValueRaw::Nil }; N];
         for (index, slot) in args.iter_mut().enumerate() {
             unsafe {
-                *slot = self.arg_unchecked(index as u8);
+                *slot = self.vm.stack.offset(self.stack_base + 1 + index).read();
             }
         }
         Ok(args)
     }
 
     #[inline]
-    pub(crate) unsafe fn arg_unchecked(&self, index: u8) -> ValueRaw {
-        self.sp().at(Reg::new_unchecked(index + 1)).read()
-    }
-
-    #[inline]
     pub(crate) fn callee_id(&self) -> Id<HostFunction> {
-        unsafe {
-            self.vm
-                .current_frame()
-                .callee()
-                .into_host()
-                .expect("host call always has a host frame")
-        }
-    }
-
-    #[inline]
-    pub(crate) fn sp(&self) -> Sp {
-        unsafe { self.vm.stack_at(self.stack_base) }
+        let top = self
+            .vm
+            .frames
+            .iter()
+            .next_back()
+            .expect("host call always has a host frame");
+        top.callee
+            .into_host()
+            .expect("host call always has a host frame")
     }
 
     #[inline]
     pub(crate) fn set_arg(&mut self, index: u8, value: ValueRaw) {
         unsafe {
-            let reg = Reg::new_unchecked(index + 1);
-            *self.sp().at(reg) = value;
+            *self.vm.stack.offset(self.stack_base + 1 + index as usize) = value;
         }
     }
 
-    /// Roots `raw` in this context's handle scope if it is a managed object.
-    #[inline]
-    pub(crate) fn root_local(&mut self, raw: ValueRaw) -> Value<'a> {
-        let heap = self.heap_mut();
-        if let Some(any) = raw.as_any_id() {
-            heap.push_handle(any);
-        }
-        Value::from_raw(raw, heap.id())
-    }
-
-    /// Allocates a [`Str`] rooted in the active handle scope `'a`.
-    #[inline]
-    pub fn new_str(&mut self, text: &str) -> Local<'a, Str> {
-        let heap = self.heap_mut();
-        let id = Str::alloc(heap, text);
-        heap.push_handle(AnyId::Str(id));
-        Local::from_id(id, heap.id())
-    }
-
-    /// Allocates an empty [`List`] with `capacity`, rooted in the active handle scope `'a`.
-    #[inline]
-    pub fn new_list(&mut self, capacity: usize) -> Local<'a, List> {
-        let heap = self.heap_mut();
-        let id = List::alloc(heap, capacity);
-        heap.push_handle(AnyId::List(id));
-        Local::from_id(id, heap.id())
-    }
-
-    /// Allocates a [`List`] filled with `len` `nil` values, rooted in the active handle scope `'a`.
-    #[inline]
-    pub fn new_list_zeroed(&mut self, len: usize) -> Local<'a, List> {
-        let heap = self.heap_mut();
-        let id = List::alloc_zeroed(heap, len);
-        heap.push_handle(AnyId::List(id));
-        Local::from_id(id, heap.id())
-    }
-
-    /// Allocates an empty [`Table`] with `capacity`, rooted in the active handle scope `'a`.
-    #[inline]
-    pub fn new_table(&mut self, capacity: usize) -> Local<'a, Table> {
-        let heap = self.heap_mut();
-        let id = Table::alloc(heap, capacity);
-        heap.push_handle(AnyId::Table(id));
-        Local::from_id(id, heap.id())
-    }
-
-    /// Allocates an [`ExternAny`] wrapping `data`, rooted in the active handle scope `'a`.
-    #[inline]
-    pub fn new_extern<T: ExternData>(&mut self, data: T) -> Local<'a, ExternAny> {
-        let heap = self.heap_mut();
-        let id = ExternAny::alloc(heap, data);
-        heap.push_handle(AnyId::Extern(id));
-        Local::from_id(id, heap.id())
-    }
-
-    /// Reserves a reusable handle slot in `'a` for loops that allocate temporary objects.
-    #[inline]
-    pub fn new_slot<T: Managed>(&mut self) -> LocalSlot<'a, T> {
-        let heap = self.heap_mut();
-        let slot = heap.reserve_handle_slot();
-        LocalSlot::new(slot, heap.id())
-    }
-
-    /// Reserves a reusable value slot in `'a` for loops that hold dynamic [`Value`]s.
-    #[inline]
-    pub fn new_value_slot(&mut self) -> ValueSlot<'a> {
-        let heap = self.heap_mut();
-        let slot = heap.reserve_handle_slot();
-        ValueSlot::new(slot, heap.id())
-    }
-
-    /// Runs `body` inside a nested handle scope, releasing all handles allocated inside `body`
-    /// upon return or unwind.
+    /// Runs `body` inside a new handle scope.
+    ///
+    /// Releases all handles allocated by `body` before returning.
     #[inline]
     pub fn scope<R>(&mut self, body: impl for<'inner> FnOnce(&mut Context<'inner>) -> R) -> R {
-        let _guard = HandleScopeGuard::enter(self.vm);
-        let mut inner = Context::new(self.vm, self.stack_base, self.nargs);
+        let mut guard = HandleScopeGuard::enter(self.vm);
+        let mut inner = guard.context(self.stack_base, self.nargs);
         body(&mut inner)
     }
 
-    /// Runs `body` inside an escapable handle scope.
+    /// Runs `body` inside a new escapable handle scope.
     ///
-    /// One slot is reserved in `'a` before entering `'inner`; `body` may promote a single
-    /// inner handle into `'a` through [`Escaper`]. All other handles created in `'inner` are
-    /// released on exit.
+    /// The `EscapeSlot` passed to `body` may be used to return a local to the outer handle scope.
+    ///
+    /// Releases all other handles allocated by `body` before returning.
     #[inline]
     pub fn escapable_scope<R>(
         &mut self,
-        body: impl for<'inner> FnOnce(&mut Context<'inner>, Escaper<'a>) -> R,
+        body: impl for<'inner> FnOnce(&mut Context<'inner>, EscapeSlot<'a>) -> R,
     ) -> R {
-        let slot_index = self.heap_mut().reserve_handle_slot();
-        let heap_id = self.heap().id();
-        let _guard = HandleScopeGuard::enter(self.vm);
-        let mut inner = Context::new(self.vm, self.stack_base, self.nargs);
-        let escaper = Escaper::new(slot_index, heap_id);
-        body(&mut inner, escaper)
+        let slot_index = self.vm.heap.reserve_handle_slot();
+        let heap_id = self.vm.heap.id();
+        let mut guard = HandleScopeGuard::enter(self.vm);
+        let mut inner = guard.context(self.stack_base, self.nargs);
+        let escape = EscapeSlot::new(slot_index, heap_id);
+        body(&mut inner, escape)
     }
 
-    /// Calls a Hebi function, closure, or host function and roots the returned value in `'a`.
+    /// Calls a callable value and roots the returned value in this context's handle scope.
     #[inline]
     pub fn call<Args: TryIntoHebiArgs>(
         &mut self,
         callee: Value<'_>,
         args: Args,
     ) -> Result<Value<'a>> {
-        let vm = self.vm;
+        let vm = Vm(NonNull::from_mut(self.vm));
 
         unsafe {
             // 1. allocate stack space for ret and args
-            // new call frame will be above the current one, without overlap
-            let current_callee = self
-                .vm
+            // new call frame will be above the current one, without overlap unlike script->script calls
+            let current_callee = vm
                 .current_frame()
                 .callee()
                 .into_host()
@@ -237,8 +160,10 @@ impl<'a> Context<'a> {
                     let (sp, ip) = prepare_call(func_id, ret_reg, vm, 0);
                     let stack_base = sp.ret().offset_from_unsigned(vm.stack_at(0).ret());
 
-                    let mut call_cx = Context::new(self.vm, stack_base, nargs);
-                    args.try_into_hebi_args(&mut call_cx)?;
+                    {
+                        let mut call_cx = Context::new(&mut *vm.0.as_ptr(), stack_base, nargs);
+                        args.try_into_hebi_args(&mut call_cx)?;
+                    }
 
                     match dispatch_loop(vm, ip, stack_base) {
                         Ok(value) => {
@@ -276,8 +201,10 @@ impl<'a> Context<'a> {
                     let (sp, ip) = prepare_closure_call(closure_id, ret_reg, vm, 0);
                     let stack_base = sp.ret().offset_from_unsigned(vm.stack_at(0).ret());
 
-                    let mut call_cx = Context::new(self.vm, stack_base, nargs);
-                    args.try_into_hebi_args(&mut call_cx)?;
+                    {
+                        let mut call_cx = Context::new(&mut *vm.0.as_ptr(), stack_base, nargs);
+                        args.try_into_hebi_args(&mut call_cx)?;
+                    }
 
                     match dispatch_loop(vm, ip, stack_base) {
                         Ok(value) => {
@@ -325,10 +252,10 @@ impl<'a> Context<'a> {
                     vm.push_frame(CallFrame::host(host_id, stack_base, return_addr));
 
                     let result = {
-                        let _guard = HandleScopeGuard::enter(vm);
-                        let mut call_cx = Context::new(vm, stack_base as usize, nargs);
-                        args.try_into_hebi_args(&mut call_cx)?;
                         let callback = Rc::clone(&(*vm.heap()).get(host_id).f);
+                        let mut guard = HandleScopeGuard::enter(&mut *vm.0.as_ptr());
+                        let mut call_cx = guard.context(stack_base as usize, nargs);
+                        args.try_into_hebi_args(&mut call_cx)?;
                         callback(&mut call_cx)
                     };
 
@@ -375,23 +302,23 @@ impl<'a> Context<'a> {
 
     #[inline]
     pub fn heap_mut(&mut self) -> &mut Heap {
-        unsafe { &mut *self.vm.heap() }
+        &mut self.vm.heap
     }
 
     #[inline]
     pub fn heap(&self) -> &Heap {
-        unsafe { &*self.vm.heap() }
+        &self.vm.heap
     }
 
     #[inline]
     pub fn stdio(&mut self) -> &mut Stdio {
-        unsafe { &mut *self.vm.stdio() }
+        &mut self.vm.stdio
     }
 
     #[doc(hidden)]
     #[inline]
     pub fn __write_error(&mut self, error: Error) {
-        unsafe { self.vm.write_error(error) }
+        self.vm.error = Some(error);
     }
 }
 
@@ -400,16 +327,19 @@ impl std::ops::Deref for Context<'_> {
 
     #[inline]
     fn deref(&self) -> &Self::Target {
-        self.heap()
+        &self.vm.heap
     }
 }
 
 impl std::ops::DerefMut for Context<'_> {
     #[inline]
     fn deref_mut(&mut self) -> &mut Self::Target {
-        self.heap_mut()
+        &mut self.vm.heap
     }
 }
+
+impl ScopeInternal for Context<'_> {}
+impl<'a> Scope<'a> for Context<'a> {}
 
 pub(crate) type HostFunctionCallback =
     Rc<dyn for<'a> Fn(&mut Context<'a>) -> Result<ValueRaw, ()> + 'static>;
@@ -453,5 +383,13 @@ impl HostFunction {
             upvalues: vec![ValueRaw::Nil; num_upvalues].into_boxed_slice(),
             f: callback,
         })
+    }
+
+    #[inline]
+    pub(crate) fn trace(&self, queue: &mut MarkQueue<'_>) {
+        queue.mark_id(self.name);
+        for &uv in self.upvalues.iter() {
+            queue.mark_value(uv);
+        }
     }
 }

@@ -1,17 +1,17 @@
 use crate::{prelude::*, value::ValueRaw};
 
 /// Normalizes an index by handling negative indexing and checking bounds.
-/// If `allow_end` is true, allows index == len (useful for split_at and substring start).
-/// If `allow_end` is false, only allows index < len (useful for byte_at).
+/// If `ALLOW_END` is true, allows index == len.
+/// If `ALLOW_END` is false, only allows index < len.
 #[inline]
-fn normalize_index(index: i64, len: usize, allow_end: bool) -> HebiResult<usize> {
+fn normalize_index<const ALLOW_END: bool>(index: i64, len: usize) -> HebiResult<usize> {
     let len_i64 = len as i64;
 
     // Handle negative indexing
     let normalized = if index < 0 { len_i64 + index } else { index };
 
     // Check bounds
-    let max = if allow_end { len_i64 } else { len_i64 - 1 };
+    let max = if ALLOW_END { len_i64 } else { len_i64 - 1 };
     if normalized < 0 || normalized > max {
         return Err(error("index out of bounds"));
     }
@@ -38,7 +38,7 @@ pub fn strip_prefix<'a>(
         None => return text,
     };
 
-    cx.new_str(&suffix)
+    Str::new(cx, suffix)
 }
 
 pub fn split_at<'a>(
@@ -47,19 +47,21 @@ pub fn split_at<'a>(
     at: i64,
 ) -> HebiResult<Local<'a, List>> {
     let str_ref = text.as_ref(cx);
-    let at = normalize_index(at, str_ref.len(), true)?;
+    let at = normalize_index::<true>(at, str_ref.len())?;
 
     let (first, last) = match str_ref.as_str().split_at_checked(at) {
         Some((head, tail)) => (head.to_owned(), tail.to_owned()),
         None => return Err(error("index out of bounds")),
     };
 
-    let first = cx.new_str(&first);
-    let last = cx.new_str(&last);
-    let out = cx.new_list_zeroed(2);
-    out.set(cx, 0, first.into())
+    let first = Str::new(cx, first);
+    let last = Str::new(cx, last);
+    let out = List::new_zeroed(cx, 2);
+    out.as_mut(cx)
+        .set(0, first.into())
         .expect("index 0 is within bounds");
-    out.set(cx, 1, last.into())
+    out.as_mut(cx)
+        .set(1, last.into())
         .expect("index 1 is within bounds");
 
     Ok(out)
@@ -77,11 +79,11 @@ pub fn substr<'a>(
         return Err(error("length cannot be negative"));
     }
 
-    let start = normalize_index(at, str_ref.len(), true)?;
+    let start = normalize_index::<true>(at, str_ref.len())?;
     let end = (start + len as usize).min(str_ref.len());
     let substring = str_ref.as_str()[start..end].to_owned();
 
-    Ok(cx.new_str(&substring))
+    Ok(Str::new(cx, substring))
 }
 
 pub fn split<'a>(
@@ -89,13 +91,13 @@ pub fn split<'a>(
     text: Local<'a, Str>,
     by: Local<'a, Str>,
 ) -> Local<'a, List> {
-    let out = cx.new_list(0);
+    let out = List::new(cx, 0);
 
     let len = text.as_ref(cx).len();
     let by_len = by.as_ref(cx).len();
 
     if by_len == 0 {
-        out.push(cx, text.into());
+        out.as_mut(cx).push(text.into());
         return out;
     }
 
@@ -112,8 +114,8 @@ pub fn split<'a>(
 
         if matches {
             let segment = text.as_ref(cx).as_str()[start..index].to_owned();
-            let seg = seg_slot.write_str(cx, &segment);
-            out.push(cx, seg.into());
+            let seg = Str::new_in(cx, &mut seg_slot, segment);
+            out.as_mut(cx).push(seg.into());
 
             start = index + by_len;
             index = start;
@@ -123,14 +125,14 @@ pub fn split<'a>(
     }
 
     let segment = text.as_ref(cx).as_str()[start..len].to_owned();
-    let seg = seg_slot.write_str(cx, &segment);
-    out.push(cx, seg.into());
+    let seg = Str::new_in(cx, &mut seg_slot, segment);
+    out.as_mut(cx).push(seg.into());
 
     out
 }
 
 pub fn lines<'a>(cx: &mut Context<'a>, text: Local<'a, Str>) -> Local<'a, List> {
-    let out = cx.new_list(0);
+    let out = List::new(cx, 0);
     let mut line_slot = cx.new_slot::<Str>();
 
     let mut start = 0;
@@ -145,8 +147,8 @@ pub fn lines<'a>(cx: &mut Context<'a>, text: Local<'a, Str>) -> Local<'a, List> 
                 // don't output final segment
                 false
             } else {
-                let line = line_slot.write_str(cx, &segment);
-                out.push(cx, line.into());
+                let line = Str::new_in(cx, &mut line_slot, segment);
+                out.as_mut(cx).push(line.into());
                 start = index + 1;
                 index += 1;
                 true
@@ -195,18 +197,18 @@ pub fn str_len(cx: &mut Context, text: Local<Str>) -> i64 {
 
 pub fn trim<'a>(cx: &mut Context<'a>, text: Local<'a, Str>) -> Local<'a, Str> {
     let trimmed = text.as_ref(cx).trim().to_owned();
-    cx.new_str(&trimmed)
+    Str::new(cx, trimmed)
 }
 
 pub fn byte_at(cx: &mut Context, text: Local<Str>, at: i64) -> HebiResult<i64> {
     let str_ref = text.as_ref(cx);
-    let index = normalize_index(at, str_ref.len(), false)?;
+    let index = normalize_index::<false>(at, str_ref.len())?;
     Ok(str_ref.as_str().as_bytes()[index] as i64)
 }
 
 pub fn bytes<'a>(cx: &mut Context<'a>, text: Local<'a, Str>) -> Local<'a, List> {
     let len = text.as_ref(cx).len();
-    let out = cx.new_list(len);
+    let out = List::new(cx, len);
 
     for index in 0..len {
         let byte = text.as_ref(cx).as_str().as_bytes()[index];

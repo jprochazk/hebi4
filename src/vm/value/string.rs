@@ -2,7 +2,7 @@ use std::ops::Deref;
 
 use rustc_hash::FxBuildHasher;
 
-use crate::vm::gc::{Heap, Id, Local, LocalSlot};
+use crate::vm::gc::{AnyId, Heap, Id, Local, LocalSlot, MarkQueue, Scope};
 
 // TODO: intern all strings?
 pub struct Str {
@@ -11,13 +11,34 @@ pub struct Str {
 }
 
 impl Str {
-    pub(crate) fn alloc(heap: &mut Heap, text: &str) -> Id<Self> {
-        let hash = heap.string_hasher().hash_str(text);
-        heap.alloc(Self {
-            hash,
-            inner: text.to_owned(),
-        })
+    pub(crate) fn alloc(heap: &mut Heap, text: impl Into<String>) -> Id<Self> {
+        let inner = text.into();
+        let hash = heap.string_hasher().hash_str(&inner);
+        heap.alloc(Self { hash, inner })
     }
+
+    /// Allocates a [`Str`] rooted in `scope`.
+    #[inline]
+    pub fn new<'a>(scope: &mut impl Scope<'a>, text: impl Into<String>) -> Local<'a, Self> {
+        let id = Self::alloc(scope, text);
+        scope.push_handle(AnyId::Str(id));
+        Local::from_id(id, scope.id())
+    }
+
+    /// Allocates a [`Str`] and writes it directly into `slot`, returning a handle borrowed from `slot`.
+    #[inline]
+    pub fn new_in<'slot>(
+        heap: &mut Heap,
+        slot: &'slot mut LocalSlot<'_, Self>,
+        text: impl Into<String>,
+    ) -> Local<'slot, Self> {
+        let inner = text.into();
+        let hash = heap.string_hasher().hash_str(&inner);
+        slot.write_alloc(heap, Self { hash, inner })
+    }
+
+    #[inline]
+    pub(crate) fn trace(&self, _queue: &mut MarkQueue<'_>) {}
 
     #[inline]
     pub fn as_str(&self) -> &str {
@@ -67,21 +88,6 @@ impl std::fmt::Display for Str {
 impl std::fmt::Debug for Str {
     fn fmt(&self, fmt: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         std::fmt::Debug::fmt(self.as_str(), fmt)
-    }
-}
-
-impl LocalSlot<'_, Str> {
-    /// Allocates a string on `heap`, writes it into this slot, and returns a borrowed [`Local`].
-    #[inline]
-    pub fn write_str<'slot>(&'slot mut self, heap: &mut Heap, text: &str) -> Local<'slot, Str> {
-        let hash = heap.string_hasher().hash_str(text);
-        self.write_alloc(
-            heap,
-            Str {
-                hash,
-                inner: text.to_owned(),
-            },
-        )
     }
 }
 

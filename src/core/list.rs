@@ -9,24 +9,23 @@ pub fn map<'a>(
     list: Local<'a, List>,
     callee: Value<'a>,
 ) -> HebiResult<Local<'a, List>> {
-    let len = list.len(cx);
-    let new_list = cx.new_list_zeroed(len);
+    let len = list.as_ref(cx).len();
+    let new_list = List::new_zeroed(cx, len);
 
     for index in 0..len {
-        cx.scope(|inner| {
-            let item = list
-                .get_local(inner, index)
-                .expect("index is within list bounds");
-            let ret = inner.call(callee, (item,))?;
+        cx.scope(|cx| {
+            let item = list.get(cx, index).expect("index is within list bounds");
+            let ret = cx.call(callee, (item,))?;
             new_list
-                .set(inner, index, ret)
+                .as_mut(cx)
+                .set(index, ret)
                 .expect("index is within new_list bounds");
 
             // NOTE: the old list's size can change because the
             // user may have a reference to it. New list's size
             // can't, because the only reference we have is the
             // one above.
-            if list.len(inner) != len {
+            if list.as_ref(cx).len() != len {
                 return error("list size changed during `map`").into();
             }
 
@@ -42,12 +41,12 @@ pub fn append<'a>(
     list: Local<'a, List>,
     value: Value<'a>,
 ) -> Local<'a, List> {
-    list.push(cx, value);
+    list.as_mut(cx).push(value);
     list
 }
 
 pub fn list_len(cx: &mut Context, list: Local<List>) -> i64 {
-    list.len(cx) as i64
+    list.as_ref(cx).len() as i64
 }
 
 pub fn list_iter<'a>(cx: &mut Context<'a>, list: Local<'a, List>) -> Local<'a, HostFunction> {

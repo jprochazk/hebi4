@@ -2,7 +2,7 @@ use hashbrown::HashMap;
 use rustc_hash::FxBuildHasher;
 
 use crate::vm::{
-    gc::{Heap, Id},
+    gc::{Id, MarkQueue},
     value::{Str, host_function::HostFunction},
 };
 
@@ -13,12 +13,17 @@ pub struct NativeModuleProto {
 }
 
 impl NativeModuleProto {
-    pub(crate) fn get(&self, heap: &Heap, name: Id<Str>) -> Option<Id<HostFunction>> {
+    pub(crate) fn get(&self, name: &str) -> Option<Id<HostFunction>> {
         // TODO: string interning
-        let idx = self
-            .functions_by_name
-            .get(heap.get(name).as_str())
-            .copied()?;
+        let idx = self.functions_by_name.get(name).copied()?;
         Some(self.functions[idx])
+    }
+
+    #[inline]
+    pub(crate) fn trace(&self, queue: &mut MarkQueue<'_>) {
+        queue.mark_id(self.name);
+        for &func_id in self.functions.iter() {
+            queue.mark_id(func_id);
+        }
     }
 }

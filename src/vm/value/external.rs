@@ -2,7 +2,7 @@ use std::any::Any;
 
 use crate::{
     error::{Result, error},
-    vm::gc::{Heap, Id},
+    vm::gc::{AnyId, Heap, Id, Local, LocalSlot, MarkQueue, Scope},
 };
 
 pub trait ExternData: std::fmt::Debug + 'static {
@@ -61,6 +61,32 @@ impl ExternAny {
             data: Box::new(data),
         })
     }
+
+    /// Allocates an [`ExternAny`] wrapping `data`, rooted in `scope`.
+    #[inline]
+    pub fn new<'a, T: ExternData>(scope: &mut impl Scope<'a>, data: T) -> Local<'a, Self> {
+        let id = Self::alloc(scope, data);
+        scope.push_handle(AnyId::Extern(id));
+        Local::from_id(id, scope.id())
+    }
+
+    /// Allocates an [`ExternAny`] into `slot`, returning a handle borrowed from `slot`.
+    #[inline]
+    pub fn new_in<'slot, T: ExternData>(
+        heap: &mut Heap,
+        slot: &'slot mut LocalSlot<'_, Self>,
+        data: T,
+    ) -> Local<'slot, Self> {
+        slot.write_alloc(
+            heap,
+            Self {
+                data: Box::new(data),
+            },
+        )
+    }
+
+    #[inline]
+    pub(crate) fn trace(&self, _queue: &mut MarkQueue<'_>) {}
 
     #[inline]
     pub fn is<T: ExternData + Sized>(&self) -> Result<()> {

@@ -162,7 +162,7 @@ fn native_modules() -> Vec<NativeModule> {
 
             impl Foo {
                 fn new<'a>(cx: &mut Context<'a>, value: i64) -> Local<'a, ExternAny> {
-                    cx.new_extern(Foo { value })
+                    ExternAny::new(cx, Foo { value })
                 }
 
                 fn value(cx: &mut Context, foo: Extern<Foo>) -> i64 {
@@ -178,7 +178,7 @@ fn native_modules() -> Vec<NativeModule> {
 
             impl Bar {
                 fn new<'a>(cx: &mut Context<'a>, value: i64) -> Local<'a, ExternAny> {
-                    cx.new_extern(Bar { value })
+                    ExternAny::new(cx, Bar { value })
                 }
 
                 fn value(cx: &mut Context, bar: Extern<Bar>) -> i64 {
@@ -326,29 +326,28 @@ fn stack_unwinding() {
 
 #[test]
 fn nested_enter() {
-    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        fn bad() {
-            let mut vm = vm();
-            // shouldn't even get here
-            let compiled = vm.load(&module("panic()"));
-            vm.run(&compiled).ok();
+    fn run_inner() -> i64 {
+        let mut inner_vm = vm();
+        let compiled = inner_vm.load(&module("20 + 22"));
+        match inner_vm.run(&compiled).unwrap() {
+            ValueRoot::Int(val) => val,
+            other => panic!("expected Int, got {other:?}"),
         }
+    }
 
-        let native = NativeModule::builder("bad")
-            .function(self::f!(bad))
-            .finish();
-        let mut vm = vm();
-        vm.register(&native);
-        let loaded = vm.load(&module(
-            "
-            import {bad} from bad
-            bad()
-        ",
-        ));
-        vm.run(&loaded)
-    }));
-
-    assert!(result.is_err());
+    let native = NativeModule::builder("nested")
+        .function(self::f!(run_inner))
+        .finish();
+    let mut outer_vm = vm();
+    outer_vm.register(&native);
+    let loaded = outer_vm.load(&module(
+        "
+        import {run_inner} from nested
+        run_inner()
+    ",
+    ));
+    let result = outer_vm.run(&loaded).unwrap();
+    assert_eq!(format!("{:?}", result.debug(outer_vm.heap())), "Int(42)");
 }
 
 // NOTE: cannot run this under miri due to `mmap` call
@@ -396,12 +395,12 @@ fn gc_host_scopes_slots_and_extern_roots() {
 
     fn make_holder<'a>(cx: &mut Context<'a>, text: Local<'a, Str>) -> Local<'a, ExternAny> {
         let root = text.root(cx);
-        cx.new_extern(Holder { item: root })
+        ExternAny::new(cx, Holder { item: root })
     }
 
     fn read_holder<'a>(cx: &mut Context<'a>, holder: Extern<'a, Holder>) -> Local<'a, Str> {
         let text = holder.as_ref(cx).item.as_ref(cx).as_str().to_owned();
-        cx.new_str(&text)
+        Str::new(cx, text)
     }
 
     fn escape_test<'a>(cx: &mut Context<'a>, callback: Value<'a>) -> HebiResult<Local<'a, Str>> {
@@ -412,8 +411,8 @@ fn gc_host_scopes_slots_and_extern_roots() {
         }
 
         let escaped = cx.escapable_scope(|inner, escape| {
-            let _junk = inner.new_str("discarded-temp");
-            let kept = inner.new_str("escaped-ok");
+            let _junk = Str::new(inner, "discarded-temp");
+            let kept = Str::new(inner, "escaped-ok");
             escape.escape(inner, kept)
         });
 

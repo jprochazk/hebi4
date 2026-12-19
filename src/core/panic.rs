@@ -38,8 +38,8 @@ pub fn assert_eq(cx: &mut Context, lhs: Value, rhs: Value) -> HebiResult<()> {
         (Value::Float(lhs), Value::Int(rhs)) => test!(lhs, rhs as f64),
 
         (Value::Object(lhs), Value::Object(rhs)) => {
-            if let Some(lhs_str) = lhs.cast::<Str>()
-                && let Some(rhs_str) = rhs.cast::<Str>()
+            if let Ok(lhs_str) = lhs.cast::<Str>()
+                && let Ok(rhs_str) = rhs.cast::<Str>()
             {
                 test!(lhs_str.as_ref(cx).as_str(), rhs_str.as_ref(cx).as_str())
             } else {
@@ -58,6 +58,6 @@ pub fn assert_eq(cx: &mut Context, lhs: Value, rhs: Value) -> HebiResult<()> {
 pub fn r#try<'a>(cx: &mut Context<'a>, func: Value<'a>) -> HebiResult<Value<'a>> {
     match cx.call(func, ()) {
         Ok(val) => Ok(val),
-        Err(err) => Ok(cx.new_str(&err.to_string()).into()),
+        Err(err) => Ok(Str::new(cx, err.to_string()).into()),
     }
 }

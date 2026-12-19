@@ -218,33 +218,41 @@ pub fn arity_of_async<'a, F: NativeAsyncFunctionCallback<'a, T>, T>(_: &F) -> u8
     F::ARITY
 }
 
+pub(crate) trait Sealed {}
+
 pub trait NativeFunctionCallback<'cx, T> {
     const ARITY: u8;
 
+    #[doc(hidden)]
     fn call(&self, cx: &mut Context<'cx>) -> Result<ValueRaw>;
 }
 
 pub trait NativeAsyncFunctionCallback<'cx, T> {
     const ARITY: u8;
 
+    #[doc(hidden)]
     fn call(&self, cx: &mut Context<'cx>) -> impl std::future::Future<Output = Result<ValueRaw>>;
 }
 
-pub trait IntoHebiResult: Sized {
+pub trait IntoHebiResult: Sealed + Sized {
+    #[doc(hidden)]
     fn into_hebi_result(self, cx: &mut Context<'_>) -> Result<ValueRaw>;
 }
 
-pub trait TryIntoHebiValue: Sized {
+pub trait TryIntoHebiValue: Sealed + Sized {
+    #[doc(hidden)]
     fn try_into_hebi_value(self, cx: &mut Context<'_>) -> Result<ValueRaw>;
 }
 
-pub trait TryIntoHebiArgs: Sized {
+pub trait TryIntoHebiArgs: Sealed + Sized {
     const LEN: u8;
 
+    #[doc(hidden)]
     fn try_into_hebi_args(self, cx: &mut Context<'_>) -> Result<()>;
 }
 
-pub trait TryFromHebiValue<'a>: Sized {
+pub trait TryFromHebiValue<'a>: Sealed + Sized {
+    #[doc(hidden)]
     fn try_from_hebi_value(cx: &Context<'a>, value: ValueRaw) -> Result<Self>;
 }
 
@@ -359,16 +367,28 @@ macro_rules! impl_native_async_function_callback {
 }
 
 macro_rules! impl_try_into_hebi_args {
-    ($count:literal, $($T:ident),*) => {
+    (0,) => {
+        impl TryIntoHebiArgs for () {
+            const LEN: u8 = 0;
+
+            fn try_into_hebi_args(self, _cx: &mut Context<'_>) -> Result<()> {
+                Ok(())
+            }
+        }
+    };
+    ($count:literal, $($T:ident),+) => {
         #[allow(non_snake_case)]
-        impl<$($T),*> TryIntoHebiArgs for ($($T,)*)
+        impl<$($T: Sealed),+> Sealed for ($($T,)+) {}
+
+        #[allow(non_snake_case)]
+        impl<$($T),+> TryIntoHebiArgs for ($($T,)+)
         where
-            $($T: TryIntoHebiValue,)*
+            $($T: TryIntoHebiValue,)+
         {
             const LEN: u8 = $count;
 
             fn try_into_hebi_args(self, cx: &mut Context<'_>) -> Result<()> {
-                let ($($T,)*) = self;
+                let ($($T,)+) = self;
 
                 #[allow(unused_mut)]
                 let mut index = 0u8;
@@ -376,7 +396,7 @@ macro_rules! impl_try_into_hebi_args {
                     let val = <$T as TryIntoHebiValue>::try_into_hebi_value($T, cx)?;
                     cx.set_arg(index, val);
                     index += 1;
-                )*
+                )+
                 let _ = index;
 
                 Ok(())
@@ -396,6 +416,7 @@ impl<T: TryIntoHebiValue> IntoHebiResult for T {
     }
 }
 
+impl<T: Sealed> Sealed for Result<T> {}
 impl<T: TryIntoHebiValue> IntoHebiResult for Result<T> {
     #[inline]
     fn into_hebi_result(self, cx: &mut Context<'_>) -> Result<ValueRaw> {
@@ -403,6 +424,7 @@ impl<T: TryIntoHebiValue> IntoHebiResult for Result<T> {
     }
 }
 
+impl Sealed for () {}
 impl TryIntoHebiValue for () {
     #[inline]
     fn try_into_hebi_value(self, _: &mut Context<'_>) -> Result<ValueRaw> {
@@ -410,6 +432,7 @@ impl TryIntoHebiValue for () {
     }
 }
 
+impl Sealed for bool {}
 impl TryIntoHebiValue for bool {
     #[inline]
     fn try_into_hebi_value(self, _: &mut Context<'_>) -> Result<ValueRaw> {
@@ -417,6 +440,7 @@ impl TryIntoHebiValue for bool {
     }
 }
 
+impl Sealed for i64 {}
 impl TryIntoHebiValue for i64 {
     #[inline]
     fn try_into_hebi_value(self, _: &mut Context<'_>) -> Result<ValueRaw> {
@@ -424,6 +448,7 @@ impl TryIntoHebiValue for i64 {
     }
 }
 
+impl Sealed for f64 {}
 impl TryIntoHebiValue for f64 {
     #[inline]
     fn try_into_hebi_value(self, _: &mut Context<'_>) -> Result<ValueRaw> {
@@ -431,31 +456,34 @@ impl TryIntoHebiValue for f64 {
     }
 }
 
+impl Sealed for &'static str {}
 impl TryIntoHebiValue for &'static str {
     #[inline]
     fn try_into_hebi_value(self, cx: &mut Context<'_>) -> Result<ValueRaw> {
         // TODO: string interning
-        let local = cx.new_str(self);
+        let local = Str::new(cx, self);
         Ok(ValueRaw::Str(local.id()))
     }
 }
 
+impl Sealed for String {}
 impl TryIntoHebiValue for String {
     #[inline]
     fn try_into_hebi_value(self, cx: &mut Context<'_>) -> Result<ValueRaw> {
         // TODO: string interning
-        let local = cx.new_str(self.as_str());
+        let local = Str::new(cx, self);
         Ok(ValueRaw::Str(local.id()))
     }
 }
 
+impl<T: Sealed> Sealed for Vec<T> {}
 impl<T: TryIntoHebiValue> TryIntoHebiValue for Vec<T> {
     #[inline]
     fn try_into_hebi_value(self, cx: &mut Context<'_>) -> Result<ValueRaw> {
-        let list = cx.new_list_zeroed(self.len());
+        let list = List::new_zeroed(cx, self.len());
         for (index, item) in self.into_iter().enumerate() {
             let raw = item.try_into_hebi_value(cx)?;
-            list.as_mut(cx.heap_mut())
+            list.as_mut(cx)
                 .set_raw(index, raw)
                 .expect("index is within pre-allocated list length");
         }
@@ -463,6 +491,7 @@ impl<T: TryIntoHebiValue> TryIntoHebiValue for Vec<T> {
     }
 }
 
+impl Sealed for ValueRoot {}
 impl TryIntoHebiValue for ValueRoot {
     #[inline]
     fn try_into_hebi_value(self, _: &mut Context<'_>) -> Result<ValueRaw> {
@@ -470,6 +499,7 @@ impl TryIntoHebiValue for ValueRoot {
     }
 }
 
+impl Sealed for &ValueRoot {}
 impl TryIntoHebiValue for &ValueRoot {
     #[inline]
     fn try_into_hebi_value(self, _: &mut Context<'_>) -> Result<ValueRaw> {
@@ -477,6 +507,7 @@ impl TryIntoHebiValue for &ValueRoot {
     }
 }
 
+impl Sealed for AnyRoot {}
 impl TryIntoHebiValue for AnyRoot {
     #[inline]
     fn try_into_hebi_value(self, _: &mut Context<'_>) -> Result<ValueRaw> {
@@ -484,6 +515,7 @@ impl TryIntoHebiValue for AnyRoot {
     }
 }
 
+impl Sealed for &AnyRoot {}
 impl TryIntoHebiValue for &AnyRoot {
     #[inline]
     fn try_into_hebi_value(self, _: &mut Context<'_>) -> Result<ValueRaw> {
@@ -491,6 +523,7 @@ impl TryIntoHebiValue for &AnyRoot {
     }
 }
 
+impl<T: Managed> Sealed for Root<T> {}
 impl<T: Managed> TryIntoHebiValue for Root<T> {
     #[inline]
     fn try_into_hebi_value(self, _: &mut Context<'_>) -> Result<ValueRaw> {
@@ -498,6 +531,7 @@ impl<T: Managed> TryIntoHebiValue for Root<T> {
     }
 }
 
+impl<T: Managed> Sealed for &Root<T> {}
 impl<T: Managed> TryIntoHebiValue for &Root<T> {
     #[inline]
     fn try_into_hebi_value(self, _: &mut Context<'_>) -> Result<ValueRaw> {
@@ -505,6 +539,7 @@ impl<T: Managed> TryIntoHebiValue for &Root<T> {
     }
 }
 
+impl<T: Managed> Sealed for Local<'_, T> {}
 impl<T: Managed> TryIntoHebiValue for Local<'_, T> {
     #[inline]
     fn try_into_hebi_value(self, _: &mut Context<'_>) -> Result<ValueRaw> {
@@ -512,6 +547,7 @@ impl<T: Managed> TryIntoHebiValue for Local<'_, T> {
     }
 }
 
+impl<T: ExternData> Sealed for Extern<'_, T> {}
 impl<T: ExternData> TryIntoHebiValue for Extern<'_, T> {
     #[inline]
     fn try_into_hebi_value(self, _: &mut Context<'_>) -> Result<ValueRaw> {
@@ -519,6 +555,7 @@ impl<T: ExternData> TryIntoHebiValue for Extern<'_, T> {
     }
 }
 
+impl Sealed for AnyLocal<'_> {}
 impl TryIntoHebiValue for AnyLocal<'_> {
     #[inline]
     fn try_into_hebi_value(self, _: &mut Context<'_>) -> Result<ValueRaw> {
@@ -526,6 +563,7 @@ impl TryIntoHebiValue for AnyLocal<'_> {
     }
 }
 
+impl Sealed for Value<'_> {}
 impl TryIntoHebiValue for Value<'_> {
     #[inline]
     fn try_into_hebi_value(self, _: &mut Context<'_>) -> Result<ValueRaw> {
@@ -631,7 +669,7 @@ impl<'a> Value<'a> {
     #[inline]
     pub fn into_object<T: Managed>(self) -> Option<Local<'a, T>> {
         match self {
-            Value::Object(obj) => obj.cast(),
+            Value::Object(obj) => obj.cast().ok(),
             _ => None,
         }
     }
@@ -670,7 +708,7 @@ impl<'a, T: Managed> TryFromHebiValue<'a> for Local<'a, T> {
     #[inline]
     fn try_from_hebi_value(cx: &Context<'a>, value: ValueRaw) -> Result<Self> {
         let any = AnyLocal::try_from_hebi_value(cx, value)?;
-        let Some(local) = any.cast::<T>() else {
+        let Ok(local) = any.cast::<T>() else {
             return Err(mismatched_type_error(T::TYPE_NAME, value));
         };
         Ok(local)

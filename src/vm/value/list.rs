@@ -1,7 +1,7 @@
-use super::{ValueRaw, host_function::Context};
+use super::ValueRaw;
 use crate::{
     module::Value,
-    vm::gc::{Heap, Id, Local, ValueRef},
+    vm::gc::{AnyId, Heap, Id, Local, LocalSlot, MarkQueue, Scope, ValueRef},
 };
 
 pub struct List {
@@ -22,6 +22,44 @@ impl List {
         })
     }
 
+    /// Allocates an empty [`List`] with `capacity`, rooted in `scope`.
+    #[inline]
+    pub fn new<'a>(scope: &mut impl Scope<'a>, capacity: usize) -> Local<'a, Self> {
+        let id = Self::alloc(scope, capacity);
+        scope.push_handle(AnyId::List(id));
+        Local::from_id(id, scope.id())
+    }
+
+    /// Allocates a [`List`] filled with `len` `nil` values, rooted in `scope`.
+    #[inline]
+    pub fn new_zeroed<'a>(scope: &mut impl Scope<'a>, len: usize) -> Local<'a, Self> {
+        let id = Self::alloc_zeroed(scope, len);
+        scope.push_handle(AnyId::List(id));
+        Local::from_id(id, scope.id())
+    }
+
+    /// Allocates an empty [`List`] into `slot`, returning a handle borrowed from `slot`.
+    #[inline]
+    pub fn new_in<'slot>(
+        heap: &mut Heap,
+        slot: &'slot mut LocalSlot<'_, Self>,
+        capacity: usize,
+    ) -> Local<'slot, Self> {
+        slot.write_alloc(
+            heap,
+            Self {
+                items: Vec::with_capacity(capacity),
+            },
+        )
+    }
+
+    #[inline]
+    pub(crate) fn trace(&self, queue: &mut MarkQueue<'_>) {
+        for &item in &self.items {
+            queue.mark_value(item);
+        }
+    }
+
     #[inline]
     pub fn len(&self) -> usize {
         self.items.len()
@@ -37,6 +75,11 @@ impl List {
         self.items.capacity()
     }
 
+    /// Gets item at `index`.
+    ///
+    /// This borrows the `heap` for the lifetime of the returned value.
+    ///
+    /// If you want to use the value independently of its list, use [`Local::<List>::get`][`Local::get`].
     #[inline]
     pub fn get<'h>(&self, heap: &'h Heap, index: usize) -> Option<ValueRef<'h>> {
         self.items.get(index).map(|raw| raw.as_ref(heap))
@@ -82,37 +125,12 @@ impl List {
     }
 }
 
-impl<'scope> Local<'scope, List> {
+impl Local<'_, List> {
+    /// Reads item `index` and roots it in `scope`.
     #[inline]
-    pub fn len(self, heap: &Heap) -> usize {
-        self.as_ref(heap).len()
-    }
-
-    #[inline]
-    pub fn is_empty(self, heap: &Heap) -> bool {
-        self.as_ref(heap).is_empty()
-    }
-
-    #[inline]
-    pub fn push(self, heap: &mut Heap, value: Value<'_>) {
-        self.as_mut(heap).push(value);
-    }
-
-    #[inline]
-    pub fn set(
-        self,
-        heap: &mut Heap,
-        index: usize,
-        value: Value<'_>,
-    ) -> Result<(), IndexOutOfBounds> {
-        self.as_mut(heap).set(index, value)
-    }
-
-    /// Reads item `index` and roots it in `cx`'s active handle scope.
-    #[inline]
-    pub fn get_local<'a>(self, cx: &mut Context<'a>, index: usize) -> Option<Value<'a>> {
-        let raw = self.as_ref(cx.heap()).get_raw(index)?;
-        Some(cx.root_local(raw))
+    pub fn get<'a>(self, scope: &mut impl Scope<'a>, index: usize) -> Option<Value<'a>> {
+        let raw = self.as_ref(scope).get_raw(index)?;
+        Some(scope.root_local(raw))
     }
 }
 
@@ -134,22 +152,20 @@ mod tests {
     #[test]
     fn list_root_and_collect() {
         let mut heap = Heap::new();
-        {
-            let list_id = List::alloc(&mut heap, 128);
-            let list = heap.root_id(list_id);
-
-            list.as_mut(&mut heap).push_raw(ValueRaw::Int(10));
+        heap.scope(|scope| {
+            let list = List::new(scope, 128);
+            list.as_mut(scope).push(Value::Int(10));
 
             // `list` is safe from collection
-            assert_eq!(heap.live_objects(), 1);
-            heap.collect();
-            assert_eq!(heap.live_objects(), 1);
+            assert_eq!(scope.live_objects(), 1);
+            scope.collect();
+            assert_eq!(scope.live_objects(), 1);
 
-            let list_ref = list.as_ref(&heap);
+            let list_ref = list.as_ref(scope);
             assert_eq!(list_ref.len(), 1);
             assert_eq!(list_ref.capacity(), 128);
-            assert!(matches!(list_ref.get(&heap, 0), Some(ValueRef::Int(10))));
-        }
+            assert!(matches!(list_ref.get(scope, 0), Some(ValueRef::Int(10))));
+        });
 
         // `list` will be deallocated
         heap.collect();

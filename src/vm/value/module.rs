@@ -23,6 +23,17 @@ pub struct ModuleProto {
 
 impl ModuleProto {
     #[inline]
+    pub(crate) fn trace(&self, queue: &mut MarkQueue<'_>) {
+        queue.mark_id(self.name);
+        for &func_id in self.functions.iter() {
+            queue.mark_id(func_id);
+        }
+        for &var in self.module_vars.iter() {
+            queue.mark_value(var);
+        }
+    }
+
+    #[inline]
     pub(crate) fn get_function(&self, id: FnId) -> Id<Function> {
         self.functions[id.zx()]
     }
@@ -101,6 +112,16 @@ pub struct ImportProto {
 impl ImportProto {
     pub(crate) fn alloc(heap: &mut Heap, spec: Id<Str>, bindings: ImportBindings) -> Id<Self> {
         heap.alloc(Self { spec, bindings })
+    }
+
+    #[inline]
+    pub(crate) fn trace(&self, queue: &mut MarkQueue<'_>) {
+        queue.mark_id(self.spec);
+        if let ImportBindings::Named(items) = &self.bindings {
+            for &(key, _) in items.iter() {
+                queue.mark_id(key);
+            }
+        }
     }
 }
 

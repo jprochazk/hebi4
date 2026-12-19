@@ -5,7 +5,7 @@ use crate::{
     codegen::opcodes::{Insn, Ip, Lp},
     module::FuncDebugInfo,
     vm::{
-        gc::{Heap, Id},
+        gc::{Heap, Id, MarkQueue},
         value::{ModuleProto, ValueRaw},
     },
 };
@@ -21,6 +21,16 @@ pub struct Function {
 }
 
 impl Function {
+    #[inline]
+    pub(crate) fn trace(&self, queue: &mut MarkQueue<'_>) {
+        queue.mark_id(self.name);
+        for &literal in self.literals.iter() {
+            queue.mark_value(literal);
+        }
+        // almost certainly this has already been visited, but just in case:
+        queue.mark_id(self.module);
+    }
+
     #[inline]
     pub(crate) fn arity(&self) -> usize {
         self.nparams as usize

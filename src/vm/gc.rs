@@ -3,6 +3,7 @@ pub(crate) mod slab;
 use std::{
     fmt,
     marker::PhantomData,
+    ops::{Deref, DerefMut},
     rc::{Rc, Weak},
     sync::atomic::{AtomicU64, Ordering},
 };
@@ -15,32 +16,27 @@ use crate::{
         Closure, ExternAny, Function, List, ModuleProto, Str, StringHasher, Table, ValueRaw,
         closure::ClosureProto,
         host_function::HostFunction,
-        module::{ImportBindings, ImportProto, NativeModuleProto},
+        module::{ImportProto, NativeModuleProto},
     },
 };
 
 type Invariant<'a> = PhantomData<fn(&'a ()) -> &'a ()>;
 
-const INITIAL_GC_THRESHOLD: usize = 1024;
+const DEFAULT_GC_THRESHOLD: usize = 1024;
 
 static NEXT_HEAP_ID: AtomicU64 = AtomicU64::new(1);
 
-pub(crate) mod sealed {
-    use super::{AnyId, Heap, Id, Slab};
-    use crate::vm::value::ValueRaw;
-
-    pub(crate) trait Sealed: Sized + 'static {
-        fn slab(heap: &Heap) -> &Slab<Self>;
-        fn slab_mut(heap: &mut Heap) -> &mut Slab<Self>;
-        fn into_any_id(id: Id<Self>) -> AnyId;
-        fn try_from_any_id(any: AnyId) -> Option<Id<Self>>;
-        fn into_value_raw(id: Id<Self>) -> ValueRaw;
-        fn try_from_value_raw(value: ValueRaw) -> Option<Id<Self>>;
-    }
+pub(crate) trait ManagedInternal: Sized + 'static {
+    fn slab(slabs: &Slabs) -> &Slab<Self>;
+    fn slab_mut(slabs: &mut Slabs) -> &mut Slab<Self>;
+    fn into_any_id(id: Id<Self>) -> AnyId;
+    fn try_from_any_id(any: AnyId) -> Option<Id<Self>>;
+    fn into_value_raw(id: Id<Self>) -> ValueRaw;
+    fn try_from_value_raw(value: ValueRaw) -> Option<Id<Self>>;
 }
 
-/// Identifies one of the 11 fixed managed object types stored on [`Heap`].
-pub trait Managed: sealed::Sealed {
+/// Identifies a managed object type stored on [`Heap`].
+pub trait Managed: ManagedInternal {
     const TYPE_NAME: &'static str;
 }
 
@@ -97,16 +93,16 @@ impl AnyId {
 }
 
 macro_rules! impl_managed {
-    ($ty:ty, $field:ident, $variant:ident, $name:literal) => {
-        impl sealed::Sealed for $ty {
+    ($name:ident, $variant:ident, $field:ident) => {
+        impl ManagedInternal for $name {
             #[inline]
-            fn slab(heap: &Heap) -> &Slab<Self> {
-                &heap.$field
+            fn slab(slabs: &Slabs) -> &Slab<Self> {
+                &slabs.$field
             }
 
             #[inline]
-            fn slab_mut(heap: &mut Heap) -> &mut Slab<Self> {
-                &mut heap.$field
+            fn slab_mut(slabs: &mut Slabs) -> &mut Slab<Self> {
+                &mut slabs.$field
             }
 
             #[inline]
@@ -136,28 +132,114 @@ macro_rules! impl_managed {
             }
         }
 
-        impl Managed for $ty {
-            const TYPE_NAME: &'static str = $name;
+        impl Managed for $name {
+            const TYPE_NAME: &'static str = stringify!($name);
         }
     };
 }
 
-impl_managed!(Str, strings, Str, "Str");
-impl_managed!(List, lists, List, "List");
-impl_managed!(Table, tables, Table, "Table");
-impl_managed!(Function, functions, Function, "Function");
-impl_managed!(ClosureProto, closure_protos, ClosureProto, "ClosureProto");
-impl_managed!(Closure, closures, Closure, "Closure");
-impl_managed!(HostFunction, host_functions, HostFunction, "HostFunction");
-impl_managed!(ModuleProto, module_protos, ModuleProto, "ModuleProto");
-impl_managed!(
-    NativeModuleProto,
-    native_module_protos,
-    NativeModuleProto,
-    "NativeModuleProto"
-);
-impl_managed!(ImportProto, import_protos, ImportProto, "ImportProto");
-impl_managed!(ExternAny, externs, Extern, "ExternAny");
+impl_managed!(Str, Str, strings);
+impl_managed!(List, List, lists);
+impl_managed!(Table, Table, tables);
+impl_managed!(Function, Function, functions);
+impl_managed!(ClosureProto, ClosureProto, closure_protos);
+impl_managed!(Closure, Closure, closures);
+impl_managed!(HostFunction, HostFunction, host_functions);
+impl_managed!(ModuleProto, ModuleProto, module_protos);
+impl_managed!(NativeModuleProto, NativeModuleProto, native_module_protos);
+impl_managed!(ImportProto, ImportProto, import_protos);
+impl_managed!(ExternAny, Extern, externs);
+
+/// Per-type object slabs.
+pub(crate) struct Slabs {
+    pub(crate) strings: Slab<Str>,
+    pub(crate) lists: Slab<List>,
+    pub(crate) tables: Slab<Table>,
+    pub(crate) functions: Slab<Function>,
+    pub(crate) closure_protos: Slab<ClosureProto>,
+    pub(crate) closures: Slab<Closure>,
+    pub(crate) host_functions: Slab<HostFunction>,
+    pub(crate) module_protos: Slab<ModuleProto>,
+    pub(crate) native_module_protos: Slab<NativeModuleProto>,
+    pub(crate) import_protos: Slab<ImportProto>,
+    pub(crate) externs: Slab<ExternAny>,
+}
+
+impl Slabs {
+    fn new() -> Self {
+        Self {
+            strings: Slab::new(),
+            lists: Slab::new(),
+            tables: Slab::new(),
+            functions: Slab::new(),
+            closure_protos: Slab::new(),
+            closures: Slab::new(),
+            host_functions: Slab::new(),
+            module_protos: Slab::new(),
+            native_module_protos: Slab::new(),
+            import_protos: Slab::new(),
+            externs: Slab::new(),
+        }
+    }
+
+    // TODO: keep track of bytes, use that instead?
+    #[inline]
+    fn live_objects(&self) -> usize {
+        let Self {
+            strings,
+            lists,
+            tables,
+            functions,
+            closure_protos,
+            closures,
+            host_functions,
+            module_protos,
+            native_module_protos,
+            import_protos,
+            externs,
+        } = self;
+
+        strings.live_count()
+            + lists.live_count()
+            + tables.live_count()
+            + functions.live_count()
+            + closure_protos.live_count()
+            + closures.live_count()
+            + host_functions.live_count()
+            + module_protos.live_count()
+            + native_module_protos.live_count()
+            + import_protos.live_count()
+            + externs.live_count()
+    }
+
+    fn sweep_all(&mut self) -> usize {
+        let Self {
+            strings,
+            lists,
+            tables,
+            functions,
+            closure_protos,
+            closures,
+            host_functions,
+            module_protos,
+            native_module_protos,
+            import_protos,
+            externs,
+        } = self;
+
+        strings.sweep()
+            + lists.sweep()
+            + tables.sweep()
+            + functions.sweep()
+            + closure_protos.sweep()
+            + closures.sweep()
+            + host_functions.sweep()
+            + module_protos.sweep()
+            + native_module_protos.sweep()
+            + import_protos.sweep()
+            + externs.sweep()
+    }
+}
 
 /// Statistics tracked by [`Heap`].
 #[derive(Debug, Default, Clone, Copy)]
@@ -192,18 +274,7 @@ struct PersistentSlot {
 /// Garbage-collected heap specialized to Hebi's managed object types.
 pub struct Heap {
     heap_id: u64,
-
-    strings: Slab<Str>,
-    lists: Slab<List>,
-    tables: Slab<Table>,
-    functions: Slab<Function>,
-    closure_protos: Slab<ClosureProto>,
-    closures: Slab<Closure>,
-    host_functions: Slab<HostFunction>,
-    module_protos: Slab<ModuleProto>,
-    native_module_protos: Slab<NativeModuleProto>,
-    import_protos: Slab<ImportProto>,
-    externs: Slab<ExternAny>,
+    slabs: Slabs,
 
     worklist: Vec<AnyId>,
     handles: Vec<Option<AnyId>>,
@@ -211,6 +282,7 @@ pub struct Heap {
 
     string_hasher: StringHasher,
     allocs_since_gc: usize,
+    min_gc_threshold: usize,
     gc_threshold: usize,
     stats: HeapStats,
 }
@@ -223,27 +295,30 @@ impl Default for Heap {
 
 impl Heap {
     pub fn new() -> Self {
+        Self::with_gc_threshold(DEFAULT_GC_THRESHOLD)
+    }
+
+    pub fn with_gc_threshold(threshold: usize) -> Self {
+        let threshold = threshold.max(1);
         Self {
             heap_id: NEXT_HEAP_ID.fetch_add(1, Ordering::Relaxed),
-            strings: Slab::new(),
-            lists: Slab::new(),
-            tables: Slab::new(),
-            functions: Slab::new(),
-            closure_protos: Slab::new(),
-            closures: Slab::new(),
-            host_functions: Slab::new(),
-            module_protos: Slab::new(),
-            native_module_protos: Slab::new(),
-            import_protos: Slab::new(),
-            externs: Slab::new(),
+            slabs: Slabs::new(),
             worklist: Vec::new(),
             handles: Vec::new(),
             persistent_roots: Vec::new(),
             string_hasher: StringHasher::default(),
             allocs_since_gc: 0,
-            gc_threshold: INITIAL_GC_THRESHOLD,
+            min_gc_threshold: threshold,
+            gc_threshold: threshold,
             stats: HeapStats::default(),
         }
+    }
+
+    #[inline]
+    pub fn set_gc_threshold(&mut self, threshold: usize) {
+        let threshold = threshold.max(1);
+        self.min_gc_threshold = threshold;
+        self.gc_threshold = threshold;
     }
 
     #[inline]
@@ -258,17 +333,7 @@ impl Heap {
 
     #[inline]
     pub fn live_objects(&self) -> usize {
-        self.strings.live_count()
-            + self.lists.live_count()
-            + self.tables.live_count()
-            + self.functions.live_count()
-            + self.closure_protos.live_count()
-            + self.closures.live_count()
-            + self.host_functions.live_count()
-            + self.module_protos.live_count()
-            + self.native_module_protos.live_count()
-            + self.import_protos.live_count()
-            + self.externs.live_count()
+        self.slabs.live_objects()
     }
 
     #[inline]
@@ -288,22 +353,22 @@ impl Heap {
     pub(crate) fn alloc<T: Managed>(&mut self, value: T) -> Id<T> {
         self.allocs_since_gc += 1;
         self.stats.total_allocated += 1;
-        T::slab_mut(self).alloc(value)
+        T::slab_mut(&mut self.slabs).alloc(value)
     }
 
     #[inline]
     pub(crate) fn get<T: Managed>(&self, id: Id<T>) -> &T {
-        T::slab(self).get(id)
+        T::slab(&self.slabs).get(id)
     }
 
     #[inline]
     pub(crate) fn get_mut<T: Managed>(&mut self, id: Id<T>) -> &mut T {
-        T::slab_mut(self).get_mut(id)
+        T::slab_mut(&mut self.slabs).get_mut(id)
     }
 
     #[inline]
     pub(crate) fn tables_and_strings_mut(&mut self) -> (&mut Slab<Table>, &Slab<Str>) {
-        (&mut self.tables, &self.strings)
+        (&mut self.slabs.tables, &self.slabs.strings)
     }
 
     #[inline]
@@ -346,7 +411,7 @@ impl Heap {
         self.handles[slot]
     }
 
-    /// Creates a persistent [`Root<T>`] that keeps `id` alive until all clones are dropped.
+    /// Creates a cloneable [`Root<T>`] that keeps `id` alive until all clones are dropped.
     pub(crate) fn root_id<T: Managed>(&mut self, id: Id<T>) -> Root<T> {
         let slot = Rc::new(PersistentSlot {
             heap_id: self.heap_id,
@@ -359,7 +424,7 @@ impl Heap {
         }
     }
 
-    /// Creates a persistent [`AnyRoot`] that keeps `id` alive until all clones are dropped.
+    /// Creates a cloneable [`AnyRoot`] that keeps `id` alive until all clones are dropped.
     pub(crate) fn root_any(&mut self, id: AnyId) -> AnyRoot {
         let slot = Rc::new(PersistentSlot {
             heap_id: self.heap_id,
@@ -369,7 +434,7 @@ impl Heap {
         AnyRoot { inner: slot }
     }
 
-    /// Roots `value` as a persistent [`ValueRoot`].
+    /// Creates a cloneable [`ValueRoot`] that keeps `value` alive until all clones are dropped.
     pub(crate) fn root_value(&mut self, value: ValueRaw) -> ValueRoot {
         match value {
             ValueRaw::Nil => ValueRoot::Nil,
@@ -383,6 +448,19 @@ impl Heap {
         }
     }
 
+    /// Runs `body` inside a standalone [`HandleScope`], releasing all [`Local`] handles
+    /// created inside `body` upon return or unwind.
+    #[inline]
+    pub fn scope<R>(&mut self, body: impl for<'scope> FnOnce(&mut HandleScope<'scope>) -> R) -> R {
+        let base_depth = self.handle_depth();
+        let mut scope = HandleScope {
+            heap: self,
+            base_depth,
+            _lifetime: PhantomData,
+        };
+        body(&mut scope)
+    }
+
     /// Runs a full mark-and-sweep collection using only internal handle and persistent roots.
     pub fn collect(&mut self) {
         self.collect_with_roots(|_| {});
@@ -393,7 +471,7 @@ impl Heap {
         self.stats.collections += 1;
 
         let mut worklist = std::mem::take(&mut self.worklist);
-        worklist.clear();
+        debug_assert!(worklist.is_empty());
 
         {
             let mut queue = MarkQueue {
@@ -418,136 +496,81 @@ impl Heap {
         });
 
         while let Some(any_id) = worklist.pop() {
-            self.mark_and_trace(any_id, &mut worklist);
+            self.mark(any_id, &mut worklist);
         }
 
         self.worklist = worklist;
 
-        let freed = self.strings.sweep()
-            + self.lists.sweep()
-            + self.tables.sweep()
-            + self.functions.sweep()
-            + self.closure_protos.sweep()
-            + self.closures.sweep()
-            + self.host_functions.sweep()
-            + self.module_protos.sweep()
-            + self.native_module_protos.sweep()
-            + self.import_protos.sweep()
-            + self.externs.sweep();
+        let freed = self.slabs.sweep_all();
 
         self.stats.total_freed += freed;
         self.allocs_since_gc = 0;
-        self.gc_threshold = (self.live_objects().saturating_mul(2)).max(INITIAL_GC_THRESHOLD);
+        self.gc_threshold = (self.live_objects().saturating_mul(2)).max(self.min_gc_threshold);
     }
 
-    fn mark_and_trace(&mut self, any_id: AnyId, worklist: &mut Vec<AnyId>) {
+    fn mark(&mut self, any_id: AnyId, worklist: &mut Vec<AnyId>) {
+        let mut queue = MarkQueue { worklist };
         match any_id {
             AnyId::Str(id) => {
-                self.strings.mark(id);
+                if self.slabs.strings.mark(id) {
+                    self.slabs.strings.get(id).trace(&mut queue);
+                }
             }
             AnyId::List(id) => {
-                if self.lists.mark(id) {
-                    let list = self.lists.get(id);
-                    for item in &list.items {
-                        if let Some(child) = item.as_any_id() {
-                            worklist.push(child);
-                        }
-                    }
+                if self.slabs.lists.mark(id) {
+                    self.slabs.lists.get(id).trace(&mut queue);
                 }
             }
             AnyId::Table(id) => {
-                if self.tables.mark(id) {
-                    let table = self.tables.get(id);
-                    for (key, value) in &table.kv {
-                        worklist.push(AnyId::Str(*key));
-                        if let Some(child) = value.as_any_id() {
-                            worklist.push(child);
-                        }
-                    }
+                if self.slabs.tables.mark(id) {
+                    self.slabs.tables.get(id).trace(&mut queue);
                 }
             }
             AnyId::Function(id) => {
-                if self.functions.mark(id) {
-                    let func = self.functions.get(id);
-                    worklist.push(AnyId::Str(func.name));
-                    worklist.push(AnyId::ModuleProto(func.module));
-                    for literal in func.literals.iter().copied() {
-                        if let Some(child) = literal.as_any_id() {
-                            worklist.push(child);
-                        }
-                    }
+                if self.slabs.functions.mark(id) {
+                    self.slabs.functions.get(id).trace(&mut queue);
                 }
             }
             AnyId::ClosureProto(id) => {
-                if self.closure_protos.mark(id) {
-                    let proto = self.closure_protos.get(id);
-                    worklist.push(AnyId::Function(proto.func));
+                if self.slabs.closure_protos.mark(id) {
+                    self.slabs.closure_protos.get(id).trace(&mut queue);
                 }
             }
             AnyId::Closure(id) => {
-                if self.closures.mark(id) {
-                    let closure = self.closures.get(id);
-                    worklist.push(AnyId::Function(closure.func));
-                    for uv in closure.upvalues.iter().copied() {
-                        if let Some(child) = uv.as_any_id() {
-                            worklist.push(child);
-                        }
-                    }
+                if self.slabs.closures.mark(id) {
+                    self.slabs.closures.get(id).trace(&mut queue);
                 }
             }
             AnyId::HostFunction(id) => {
-                if self.host_functions.mark(id) {
-                    let host_fn = self.host_functions.get(id);
-                    worklist.push(AnyId::Str(host_fn.name));
-                    for uv in host_fn.upvalues.iter().copied() {
-                        if let Some(child) = uv.as_any_id() {
-                            worklist.push(child);
-                        }
-                    }
+                if self.slabs.host_functions.mark(id) {
+                    self.slabs.host_functions.get(id).trace(&mut queue);
                 }
             }
             AnyId::ModuleProto(id) => {
-                if self.module_protos.mark(id) {
-                    let module = self.module_protos.get(id);
-                    worklist.push(AnyId::Str(module.name));
-                    for func_id in module.functions.iter().copied() {
-                        worklist.push(AnyId::Function(func_id));
-                    }
-                    for var in module.module_vars.iter().copied() {
-                        if let Some(child) = var.as_any_id() {
-                            worklist.push(child);
-                        }
-                    }
+                if self.slabs.module_protos.mark(id) {
+                    self.slabs.module_protos.get(id).trace(&mut queue);
                 }
             }
             AnyId::NativeModuleProto(id) => {
-                if self.native_module_protos.mark(id) {
-                    let module = self.native_module_protos.get(id);
-                    worklist.push(AnyId::Str(module.name));
-                    for func_id in module.functions.iter().copied() {
-                        worklist.push(AnyId::HostFunction(func_id));
-                    }
+                if self.slabs.native_module_protos.mark(id) {
+                    self.slabs.native_module_protos.get(id).trace(&mut queue);
                 }
             }
             AnyId::ImportProto(id) => {
-                if self.import_protos.mark(id) {
-                    let import = self.import_protos.get(id);
-                    worklist.push(AnyId::Str(import.spec));
-                    if let ImportBindings::Named(items) = &import.bindings {
-                        for (key, _) in items.iter() {
-                            worklist.push(AnyId::Str(*key));
-                        }
-                    }
+                if self.slabs.import_protos.mark(id) {
+                    self.slabs.import_protos.get(id).trace(&mut queue);
                 }
             }
             AnyId::Extern(id) => {
-                self.externs.mark(id);
+                if self.slabs.externs.mark(id) {
+                    self.slabs.externs.get(id).trace(&mut queue);
+                }
             }
         }
     }
 }
 
-/// Queue used to register external roots at the start of a collection cycle.
+/// Queue used to register reachable objects during the mark phase.
 pub(crate) struct MarkQueue<'a> {
     worklist: &'a mut Vec<AnyId>,
 }
@@ -896,6 +919,105 @@ impl fmt::Debug for ValueRef<'_> {
     }
 }
 
+pub(crate) trait ScopeInternal: DerefMut<Target = Heap> {}
+
+/// Implemented by handle-scope types (`HandleScope<'scope>` and `Context<'scope>`) that can
+/// root [`Local<'scope, T>`] handles on [`Heap`].
+pub trait Scope<'scope>: ScopeInternal {
+    /// Reserves a reusable handle slot in `'scope` for loops that allocate temporary objects.
+    #[inline]
+    fn new_slot<T: Managed>(&mut self) -> LocalSlot<'scope, T> {
+        let slot = self.reserve_handle_slot();
+        LocalSlot::new(slot, self.id())
+    }
+
+    /// Reserves a reusable value slot in `'scope` for loops that hold dynamic [`Value`]s.
+    #[inline]
+    fn new_value_slot(&mut self) -> ValueSlot<'scope> {
+        let slot = self.reserve_handle_slot();
+        ValueSlot::new(slot, self.id())
+    }
+
+    #[doc(hidden)]
+    #[inline]
+    fn root_local(&mut self, raw: ValueRaw) -> Value<'scope> {
+        if let Some(any) = raw.as_any_id() {
+            self.push_handle(any);
+        }
+        Value::from_raw(raw, self.id())
+    }
+}
+
+/// A standalone handle scope borrowing [`Heap`] directly, usable without a VM [`Context`].
+///
+/// All [`Local<'scope, T>`] handles created in this scope remain rooted until the scope exits.
+pub struct HandleScope<'scope> {
+    heap: &'scope mut Heap,
+    base_depth: usize,
+    _lifetime: Invariant<'scope>,
+}
+
+impl<'scope> HandleScope<'scope> {
+    /// Runs `body` inside a nested [`HandleScope`], releasing inner handles on exit or unwind.
+    #[inline]
+    pub fn scope<R>(&mut self, body: impl for<'inner> FnOnce(&mut HandleScope<'inner>) -> R) -> R {
+        let base_depth = self.heap.handle_depth();
+        let mut inner = HandleScope {
+            heap: self.heap,
+            base_depth,
+            _lifetime: PhantomData,
+        };
+        body(&mut inner)
+    }
+
+    /// Runs `body` inside a nested escapable [`HandleScope`].
+    ///
+    /// One slot is reserved in `'scope` before entering `'inner`; `body` may promote a single
+    /// inner handle into `'scope` through [`EscapeSlot`].
+    #[inline]
+    pub fn escapable_scope<R>(
+        &mut self,
+        body: impl for<'inner> FnOnce(&mut HandleScope<'inner>, EscapeSlot<'scope>) -> R,
+    ) -> R {
+        let slot_index = self.heap.reserve_handle_slot();
+        let heap_id = self.heap.id();
+        let base_depth = self.heap.handle_depth();
+        let mut inner = HandleScope {
+            heap: self.heap,
+            base_depth,
+            _lifetime: PhantomData,
+        };
+        let escape = EscapeSlot::new(slot_index, heap_id);
+        body(&mut inner, escape)
+    }
+}
+
+impl Deref for HandleScope<'_> {
+    type Target = Heap;
+
+    #[inline]
+    fn deref(&self) -> &Self::Target {
+        self.heap
+    }
+}
+
+impl DerefMut for HandleScope<'_> {
+    #[inline]
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        self.heap
+    }
+}
+
+impl Drop for HandleScope<'_> {
+    #[inline]
+    fn drop(&mut self) {
+        self.heap.truncate_handles(self.base_depth);
+    }
+}
+
+impl ScopeInternal for HandleScope<'_> {}
+impl<'scope> Scope<'scope> for HandleScope<'scope> {}
+
 /// A handle to a managed object rooted in the active handle scope `'scope`.
 pub struct Local<'scope, T: Managed> {
     id: Id<T>,
@@ -1017,8 +1139,11 @@ impl<'scope> AnyLocal<'scope> {
     }
 
     #[inline]
-    pub fn cast<T: Managed>(self) -> Option<Local<'scope, T>> {
-        T::try_from_any_id(self.id).map(|id| Local::from_id(id, self.heap_id))
+    pub fn cast<T: Managed>(self) -> Result<Local<'scope, T>, Self> {
+        match T::try_from_any_id(self.id) {
+            Some(id) => Ok(Local::from_id(id, self.heap_id)),
+            None => Err(self),
+        }
     }
 
     #[inline]
@@ -1044,13 +1169,13 @@ impl<'scope> AnyLocal<'scope> {
 
 /// A single-use handle slot reserved in an outer scope `'outer` for escaping a value
 /// out of a nested [`Context::escapable_scope`](crate::value::host_function::Context::escapable_scope).
-pub struct Escaper<'outer> {
+pub struct EscapeSlot<'outer> {
     slot_index: usize,
     heap_id: u64,
     _lifetime: Invariant<'outer>,
 }
 
-impl<'outer> Escaper<'outer> {
+impl<'outer> EscapeSlot<'outer> {
     #[inline]
     pub(crate) fn new(slot_index: usize, heap_id: u64) -> Self {
         Self {
@@ -1066,7 +1191,7 @@ impl<'outer> Escaper<'outer> {
         assert_eq!(
             self.heap_id,
             heap.id(),
-            "Escaper used with a different Heap"
+            "EscapeSlot used with a different Heap"
         );
         assert_eq!(
             local.heap_id(),
@@ -1083,7 +1208,7 @@ impl<'outer> Escaper<'outer> {
         assert_eq!(
             self.heap_id,
             heap.id(),
-            "Escaper used with a different Heap"
+            "EscapeSlot used with a different Heap"
         );
         assert_eq!(
             local.heap_id(),
@@ -1100,7 +1225,7 @@ impl<'outer> Escaper<'outer> {
         assert_eq!(
             self.heap_id,
             heap.id(),
-            "Escaper used with a different Heap"
+            "EscapeSlot used with a different Heap"
         );
         match value {
             Value::Nil => Value::Nil,
@@ -1412,28 +1537,20 @@ mod tests {
     }
 
     #[test]
-    fn handle_scope_and_escapable_slot() {
+    fn handle_scope_and_escape_slot() {
         let mut heap = Heap::new();
-        let outer_depth = heap.handle_depth();
-        let escape_slot = heap.reserve_handle_slot();
-        let inner_depth = heap.handle_depth();
+        heap.scope(|outer| {
+            let escaped = outer.escapable_scope(|inner, escape| {
+                let _temp = Str::new(inner, "temporary");
+                let kept = Str::new(inner, "escaped");
+                escape.escape(inner, kept)
+            });
 
-        let temp_id = Str::alloc(&mut heap, "temporary");
-        heap.push_handle(AnyId::Str(temp_id));
-        let escaped_id = Str::alloc(&mut heap, "escaped");
-        heap.push_handle(AnyId::Str(escaped_id));
+            outer.collect();
+            assert_eq!(outer.live_objects(), 1);
+            assert_eq!(escaped.as_ref(outer).as_str(), "escaped");
+        });
 
-        let heap_id = heap.id();
-        let escaper = Escaper::new(escape_slot, heap_id);
-        let escaped = escaper.escape(&mut heap, Local::from_id(escaped_id, heap_id));
-
-        heap.truncate_handles(inner_depth);
-        heap.collect();
-
-        assert_eq!(heap.live_objects(), 1);
-        assert_eq!(escaped.as_ref(&heap).as_str(), "escaped");
-
-        heap.truncate_handles(outer_depth);
         heap.collect();
         assert_eq!(heap.live_objects(), 0);
     }
@@ -1441,23 +1558,24 @@ mod tests {
     #[test]
     fn reusable_local_slot_overwrites_without_growing_handles() {
         let mut heap = Heap::new();
-        let base = heap.handle_depth();
-        let slot_idx = heap.reserve_handle_slot();
-        let mut slot: LocalSlot<'_, Str> = LocalSlot::new(slot_idx, heap.id());
+        heap.scope(|scope| {
+            let base = scope.handle_depth();
+            let mut slot = scope.new_slot::<Str>();
 
-        for idx in 0..50 {
-            let text = format!("item-{idx}");
-            let local = slot.write_str(&mut heap, &text);
-            assert!(local.as_ref(&heap).as_str().starts_with("item-"));
-            assert_eq!(heap.handle_depth(), base + 1);
-        }
+            for idx in 0..50 {
+                let text = format!("item-{idx}");
+                let local = Str::new_in(scope, &mut slot, text);
+                assert!(local.as_ref(scope).as_str().starts_with("item-"));
+                assert_eq!(scope.handle_depth(), base + 1);
+            }
 
-        heap.collect();
-        assert_eq!(heap.live_objects(), 1);
-        assert_eq!(slot.get(&heap).unwrap().as_ref(&heap).as_str(), "item-49");
+            scope.collect();
+            assert_eq!(scope.live_objects(), 1);
+            assert_eq!(slot.get(scope).unwrap().as_ref(scope).as_str(), "item-49");
 
-        slot.clear(&mut heap);
-        heap.collect();
-        assert_eq!(heap.live_objects(), 0);
+            slot.clear(scope);
+            scope.collect();
+            assert_eq!(scope.live_objects(), 0);
+        });
     }
 }

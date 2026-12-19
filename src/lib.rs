@@ -42,8 +42,8 @@ pub mod prelude {
         vm::{
             Hebi, Stdio, StdioWrite,
             gc::{
-                self, AnyLocal, AnyRef, AnyRoot, DebugValue, Escaper, Heap, Local, LocalSlot,
-                Managed, Root, ValueRef, ValueRoot, ValueSlot,
+                self, AnyLocal, AnyRef, AnyRoot, DebugValue, EscapeSlot, HandleScope, Heap, Local,
+                LocalSlot, Managed, Root, Scope, ValueRef, ValueRoot, ValueSlot,
             },
             value::{self, ExternAny, List, Str, Table, extern_data, host_function::Context},
         },

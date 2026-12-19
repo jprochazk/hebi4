@@ -2,7 +2,7 @@ pub use crate::module::UpvalueDescriptor;
 use crate::{
     module,
     vm::{
-        gc::{Heap, Id},
+        gc::{Heap, Id, MarkQueue},
         value::{Function, ValueRaw},
     },
 };
@@ -23,6 +23,11 @@ impl ClosureProto {
             upvalues: upvalues.into(),
         })
     }
+
+    #[inline]
+    pub(crate) fn trace(&self, queue: &mut MarkQueue<'_>) {
+        queue.mark_id(self.func);
+    }
 }
 
 pub struct Closure {
@@ -36,5 +41,13 @@ impl Closure {
         let func = proto.func;
         let upvalues = vec![ValueRaw::Nil; proto.upvalues.len()].into_boxed_slice();
         heap.alloc(Self { func, upvalues })
+    }
+
+    #[inline]
+    pub(crate) fn trace(&self, queue: &mut MarkQueue<'_>) {
+        queue.mark_id(self.func);
+        for &uv in self.upvalues.iter() {
+            queue.mark_value(uv);
+        }
     }
 }
