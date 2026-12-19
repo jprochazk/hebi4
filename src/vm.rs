@@ -252,63 +252,59 @@ impl CallFrame {
     }
 }
 
-impl Vm {
+impl VmState {
     #[inline]
-    unsafe fn current_frame(self) -> CallFrame {
-        let frames = &(*self.0.as_ptr()).frames;
-        debug_assert!(!frames.is_empty());
-        *frames.last().unwrap_unchecked()
+    unsafe fn current_frame(&self) -> CallFrame {
+        debug_assert!(!self.frames.is_empty());
+        *self.frames.last().unwrap_unchecked()
     }
 
     #[cfg_attr(debug_assertions, track_caller)]
     #[inline]
-    unsafe fn push_frame(self, frame: CallFrame) {
-        let frames = &mut (*self.0.as_ptr()).frames;
-        frames.push(frame);
+    fn push_frame(&mut self, frame: CallFrame) {
+        self.frames.push(frame);
     }
 
     #[cfg_attr(debug_assertions, track_caller)]
     #[inline]
-    unsafe fn pop_frame_unchecked(self) -> CallFrame {
-        let frames = &mut (*self.0.as_ptr()).frames;
-        debug_assert!(!frames.is_empty());
-        frames.pop().unwrap_unchecked()
+    unsafe fn pop_frame_unchecked(&mut self) -> CallFrame {
+        debug_assert!(!self.frames.is_empty());
+        self.frames.pop().unwrap_unchecked()
     }
 
     #[inline]
-    unsafe fn has_enough_stack_space(self, stack_base: usize, frame_size: usize) -> bool {
-        let stack = &(*self.0.as_ptr()).stack;
-        stack.len().saturating_sub(stack_base) >= frame_size
+    fn has_enough_stack_space(&self, stack_base: usize, frame_size: usize) -> bool {
+        self.stack.len().saturating_sub(stack_base) >= frame_size
     }
 
     #[inline]
-    unsafe fn stack_at(self, stack_base: usize) -> Sp {
-        let stack = &mut (*self.0.as_ptr()).stack;
-        debug_assert!(stack_base < stack.len());
-        Sp(NonNull::new_unchecked(stack.as_mut_ptr().add(stack_base)))
+    unsafe fn stack_at(&mut self, stack_base: usize) -> Sp {
+        debug_assert!(stack_base < self.stack.len());
+        Sp(NonNull::new_unchecked(
+            self.stack.as_mut_ptr().add(stack_base),
+        ))
     }
 
     #[inline]
-    unsafe fn grow_stack(self, stack_base: usize, frame_size: usize) {
-        let stack = &mut (*self.0.as_ptr()).stack;
+    fn grow_stack(&mut self, stack_base: usize, frame_size: usize) {
         let needed = stack_base + frame_size;
         let new_len = needed
             .next_power_of_two()
-            .max(stack.len().saturating_mul(2));
+            .max(self.stack.len().saturating_mul(2));
         // NOTE: Every slot in `stack` must remain initialized so the GC can trace it.
-        stack.resize(new_len, ValueRaw::Nil);
+        self.stack.resize(new_len, ValueRaw::Nil);
     }
 
     #[inline]
-    unsafe fn get_function_in_current_module(self, id: FnId) -> Id<Function> {
+    unsafe fn get_function_in_current_module(&self, id: FnId) -> Id<Function> {
         let module = self.current_module();
-        (*self.heap()).get(module).get_function(id)
+        self.heap.get(module).get_function(id)
     }
 
     #[inline]
-    unsafe fn var_in_current_module(self, idx: Mvar) -> *mut ValueRaw {
+    unsafe fn var_in_current_module(&mut self, idx: Mvar) -> *mut ValueRaw {
         let module = self.current_module();
-        (*self.heap())
+        self.heap
             .get_mut(module)
             .module_vars
             .as_mut_ptr()
@@ -316,37 +312,34 @@ impl Vm {
     }
 
     #[inline]
-    unsafe fn current_module(self) -> Id<ModuleProto> {
-        let module = (*self.0.as_ptr()).current_module;
-        debug_assert!(module.is_some());
-        module.unwrap_unchecked()
+    unsafe fn current_module(&self) -> Id<ModuleProto> {
+        debug_assert!(self.current_module.is_some());
+        self.current_module.unwrap_unchecked()
     }
 
     #[inline]
-    unsafe fn get_host_function(self, id: HostId) -> Id<HostFunction> {
-        (*self.0.as_ptr()).core.functions[id.zx()]
+    fn get_host_function(&self, id: HostId) -> Id<HostFunction> {
+        self.core.functions[id.zx()]
     }
 
     #[inline]
-    unsafe fn current_upvalues(self) -> Upvalues {
-        let upvalues = (*self.0.as_ptr()).current_upvalues;
-        debug_assert!(upvalues.is_some());
-        upvalues.unwrap_unchecked()
+    unsafe fn current_upvalues(&self) -> Upvalues {
+        debug_assert!(self.current_upvalues.is_some());
+        self.current_upvalues.unwrap_unchecked()
     }
 
     #[inline]
-    unsafe fn current_literals(self) -> Lp {
-        let literals = (*self.0.as_ptr()).current_literals;
-        debug_assert!(literals.is_some());
-        let ptr = literals.unwrap_unchecked();
+    unsafe fn current_literals(&self) -> Lp {
+        debug_assert!(self.current_literals.is_some());
+        let ptr = self.current_literals.unwrap_unchecked();
 
         debug_assert!(
             ptr.0
                 == Function::literals_raw(
-                    &*self.heap(),
+                    &self.heap,
                     self.current_frame()
                         .callee
-                        .into_script_func(&*self.heap())
+                        .into_script_func(&self.heap)
                         .unwrap_unchecked(),
                 )
                 .0
@@ -356,33 +349,30 @@ impl Vm {
     }
 
     #[inline]
-    unsafe fn set_current_module_for(self, func: Id<Function>) {
-        let module = (*self.heap()).get(func).module;
-        (*self.0.as_ptr()).current_module = Some(module);
+    fn set_current_module_for(&mut self, func: Id<Function>) {
+        self.current_module = Some(self.heap.get(func).module);
     }
 
     #[inline]
-    unsafe fn set_current_upvalues_for(self, closure: Id<Closure>) {
-        let upvalues =
-            NonNull::new_unchecked((*self.heap()).get_mut(closure).upvalues.as_mut_ptr());
-        (*self.0.as_ptr()).current_upvalues = Some(Upvalues(upvalues));
+    unsafe fn set_current_upvalues_for(&mut self, closure: Id<Closure>) {
+        let upvalues = NonNull::new_unchecked(self.heap.get_mut(closure).upvalues.as_mut_ptr());
+        self.current_upvalues = Some(Upvalues(upvalues));
     }
 
     #[inline]
-    unsafe fn set_current_literals_for(self, func: Id<Function>) {
-        let literals = Function::literals_raw(&*self.heap(), func);
-        (*self.0.as_ptr()).current_literals = Some(literals);
+    unsafe fn set_current_literals_for(&mut self, func: Id<Function>) {
+        self.current_literals = Some(Function::literals_raw(&self.heap, func));
     }
 
     #[inline]
-    unsafe fn write_error(self, error: Error) {
-        (*self.0.as_ptr()).error = Some(error);
+    fn write_error(&mut self, error: Error) {
+        self.error = Some(error);
     }
 
     #[inline]
-    unsafe fn take_error(mut self, err: VmError) -> Error {
+    unsafe fn take_error(&mut self, err: VmError) -> Error {
         if err.is_host() {
-            self.0.as_mut().error.take().unwrap().annotate(self)
+            self.error.take().unwrap().annotate(self)
         } else {
             err.annotate(self)
         }
@@ -390,13 +380,12 @@ impl Vm {
 
     // TODO: nicer error with stack trace
     #[inline]
-    unsafe fn unwind(mut self) {
+    fn unwind(&mut self) {
         // The VM may have multiple host frames interleaved with
         // script frames. Only unwind script frames, and let the
         // host handle the error and pop its own frame.
-        let frames = &mut self.0.as_mut().frames;
-        let mut new_len = frames.len();
-        for frame in frames.iter().rev() {
+        let mut new_len = self.frames.len();
+        for frame in self.frames.iter().rev() {
             if frame.callee.is_host() {
                 break;
             }
@@ -405,68 +394,51 @@ impl Vm {
 
         // At least the VM start frame should remain.
         debug_assert!(new_len > 0);
-        frames.truncate(new_len);
+        self.frames.truncate(new_len);
     }
 
     #[inline]
-    unsafe fn get_span(self, ip: Ip) -> Option<Span> {
-        let heap = &*self.heap();
-        let callee = (*self.0.as_ptr())
+    unsafe fn get_span(&self, ip: Ip) -> Option<Span> {
+        let callee = self
             .frames
             .iter()
             .rev()
-            .find_map(|frame| frame.callee.into_script_func(heap))?;
+            .find_map(|frame| frame.callee.into_script_func(&self.heap))?;
 
-        let pc = ip.offset_from_unsigned(Function::code_raw(heap, callee));
-        match heap.get(callee).dbg() {
+        let pc = ip.offset_from_unsigned(Function::code_raw(&self.heap, callee));
+        match self.heap.get(callee).dbg() {
             Some(dbg) => dbg.spans.get(pc).copied(),
             None => None,
         }
     }
 
     #[inline]
-    unsafe fn set_saved_ip(self, ip: Ip) {
-        let ptr = &raw mut (*self.0.as_ptr()).saved_ip;
-        ptr.write(Some(ip));
+    fn set_saved_ip(&mut self, ip: Ip) {
+        self.saved_ip = Some(ip);
     }
 
     #[inline]
-    unsafe fn saved_ip(self) -> Option<Ip> {
-        (*self.0.as_ptr()).saved_ip
+    fn saved_ip(&self) -> Option<Ip> {
+        self.saved_ip
     }
 
     #[inline]
-    unsafe fn get_span_for_saved_ip(self) -> Option<Span> {
+    unsafe fn get_span_for_saved_ip(&self) -> Option<Span> {
         let ip = self.saved_ip()?;
         self.get_span(ip)
     }
 
     #[inline]
-    unsafe fn heap(self) -> *mut Heap {
-        &raw mut (*self.0.as_ptr()).heap
-    }
-
-    #[inline]
-    unsafe fn stdio(self) -> *mut Stdio {
-        &raw mut (*self.0.as_ptr()).stdio
-    }
-
-    #[inline]
-    unsafe fn entrypoint(self) -> Id<HostFunction> {
-        (*self.0.as_ptr()).entrypoint
-    }
-
-    #[inline]
     #[cfg_attr(debug_assertions, track_caller)]
-    unsafe fn maybe_gc(self) {
-        if (*self.heap()).should_gc() {
+    unsafe fn maybe_gc(&mut self) {
+        if self.heap.should_gc() {
             self.full_gc();
         }
     }
 
     #[cold]
     #[cfg_attr(debug_assertions, track_caller)]
-    unsafe fn full_gc(self) {
+    unsafe fn full_gc(&mut self) {
         // NOTE: When adding new state, make sure to trace it as external roots!
         fn _reminder(v: &VmState) {
             let VmState {
@@ -485,21 +457,20 @@ impl Vm {
             } = todo!();
         }
 
-        let state = &mut *self.0.as_ptr();
-        let stack_len = state.frames.last().map_or(0, |frame| {
-            frame.stack_base as usize + frame.callee.stack_size(&state.heap) as usize
+        let stack_len = self.frames.last().map_or(0, |frame| {
+            frame.stack_base as usize + frame.callee.stack_size(&self.heap) as usize
         });
 
-        let frames = &state.frames;
+        let frames = &self.frames;
         // raw pointer so we don't clobber any outer `Sp`
-        let stack_ptr = state.stack.as_mut_ptr();
-        let stack_total_len = state.stack.len();
-        let registry = &state.registry;
-        let core = &state.core;
-        let entrypoint = state.entrypoint;
-        let current_module = state.current_module;
+        let stack_ptr = self.stack.as_mut_ptr();
+        let stack_total_len = self.stack.len();
+        let registry = &self.registry;
+        let core = &self.core;
+        let entrypoint = self.entrypoint;
+        let current_module = self.current_module;
 
-        state.heap.collect_with_roots(|queue| {
+        self.heap.collect_with_roots(|queue| {
             // call stack (holds functions)
             for frame in frames.iter() {
                 match frame.callee {
@@ -559,7 +530,7 @@ pub enum VmError {
 }
 
 impl Error {
-    unsafe fn annotate(self, vm: Vm) -> Self {
+    unsafe fn annotate(self, vm: &VmState) -> Self {
         let span = vm.get_span_for_saved_ip().unwrap_or_default();
         self.with_span(span)
     }
@@ -573,7 +544,7 @@ impl VmError {
     //       or maybe there's a smarter way to transfer context, without
     //       too much overhead.
     // NOTE: assumes `vm.saved_ip` is set
-    unsafe fn annotate(&self, vm: Vm) -> Error {
+    unsafe fn annotate(&self, vm: &VmState) -> Error {
         let span = vm.get_span_for_saved_ip().unwrap_or_default();
         match self {
             Self::DivisionByZero => error_span("division by zero", span),
@@ -757,7 +728,7 @@ impl Control {
 
 /// Dispatch instruction at `ip`
 #[inline(always)]
-unsafe fn dispatch_current(vm: Vm, ip: Ip, sp: Sp) -> Control {
+unsafe fn dispatch_current(vm: &mut VmState, ip: Ip, sp: Sp) -> Control {
     #[cfg(any(debug_assertions, target_arch = "wasm32"))]
     {
         Control::Continue(sp, ip)
@@ -773,64 +744,63 @@ unsafe fn dispatch_current(vm: Vm, ip: Ip, sp: Sp) -> Control {
 
 /// Dispatch instruction at `ip+1`
 #[inline(always)]
-unsafe fn dispatch_next(vm: Vm, ip: Ip, sp: Sp) -> Control {
+unsafe fn dispatch_next(vm: &mut VmState, ip: Ip, sp: Sp) -> Control {
     let ip = ip.next();
     dispatch_current(vm, ip, sp)
 }
 
 #[inline(always)]
-unsafe fn nop(vm: Vm, ip: Ip, args: Nop, sp: Sp) -> Control {
+unsafe fn nop(vm: &mut VmState, ip: Ip, args: Nop, sp: Sp) -> Control {
     dispatch_next(vm, ip, sp)
 }
 
 #[inline(always)]
-unsafe fn mov(vm: Vm, ip: Ip, args: Mov, sp: Sp) -> Control {
+unsafe fn mov(vm: &mut VmState, ip: Ip, args: Mov, sp: Sp) -> Control {
     *sp.at(args.dst()) = *sp.at(args.src());
 
     dispatch_next(vm, ip, sp)
 }
 
 #[inline(always)]
-unsafe fn lmvar(vm: Vm, ip: Ip, args: Lmvar, sp: Sp) -> Control {
+unsafe fn lmvar(vm: &mut VmState, ip: Ip, args: Lmvar, sp: Sp) -> Control {
     *sp.at(args.dst()) = *vm.var_in_current_module(args.src());
 
     dispatch_next(vm, ip, sp)
 }
 
 #[inline(always)]
-unsafe fn smvar(vm: Vm, ip: Ip, args: Smvar, sp: Sp) -> Control {
+unsafe fn smvar(vm: &mut VmState, ip: Ip, args: Smvar, sp: Sp) -> Control {
     *vm.var_in_current_module(args.dst()) = *sp.at(args.src());
 
     dispatch_next(vm, ip, sp)
 }
 
 #[inline(always)]
-unsafe fn luv(vm: Vm, ip: Ip, args: Luv, sp: Sp) -> Control {
+unsafe fn luv(vm: &mut VmState, ip: Ip, args: Luv, sp: Sp) -> Control {
     *sp.at(args.dst()) = *vm.current_upvalues().at(args.src());
 
     dispatch_next(vm, ip, sp)
 }
 
 #[inline(always)]
-unsafe fn suv(vm: Vm, ip: Ip, args: Suv, sp: Sp) -> Control {
+unsafe fn suv(vm: &mut VmState, ip: Ip, args: Suv, sp: Sp) -> Control {
     *vm.current_upvalues().at(args.dst()) = *sp.at(args.src());
 
     dispatch_next(vm, ip, sp)
 }
 
 #[inline(always)]
-unsafe fn lidx(vm: Vm, ip: Ip, args: Lidx, sp: Sp) -> Control {
+unsafe fn lidx(vm: &mut VmState, ip: Ip, args: Lidx, sp: Sp) -> Control {
     let dst = sp.at(args.dst());
     let target = *sp.at(args.target());
     let idx = *sp.at(args.idx());
-    let heap = &*vm.heap();
 
     match target {
         ValueRaw::List(list_id) => {
             let ValueRaw::Int(idx) = idx else {
                 return invalid_array_index_error(ip, vm);
             };
-            let Some(value) = heap.get(list_id).get_raw(idx as usize) else {
+            let Some(value) = vm.heap.get(list_id).get_raw(idx as usize) else {
                 return index_out_of_bounds_error(ip, vm);
             };
             *dst = value;
@@ -840,7 +810,7 @@ unsafe fn lidx(vm: Vm, ip: Ip, args: Lidx, sp: Sp) -> Control {
                 return invalid_table_key_error(ip, vm);
             };
             // TODO: inline caching
-            let Some(value) = heap.get(table_id).get_raw(heap, key_id) else {
+            let Some(value) = vm.heap.get(table_id).get_raw(&vm.heap, key_id) else {
                 return missing_key_error(ip, vm);
             };
             *dst = value;
@@ -852,7 +822,7 @@ unsafe fn lidx(vm: Vm, ip: Ip, args: Lidx, sp: Sp) -> Control {
 }
 
 #[inline(always)]
-unsafe fn lidxn(vm: Vm, ip: Ip, args: Lidxn, sp: Sp) -> Control {
+unsafe fn lidxn(vm: &mut VmState, ip: Ip, args: Lidxn, sp: Sp) -> Control {
     let dst = sp.at(args.dst());
     let list = *sp.at(args.target());
     let idx = vm.current_literals().int_unchecked(args.idx()) as usize;
@@ -861,7 +831,7 @@ unsafe fn lidxn(vm: Vm, ip: Ip, args: Lidxn, sp: Sp) -> Control {
         return not_a_list_error(ip, vm);
     };
 
-    let Some(value) = (*vm.heap()).get(list_id).get_raw(idx) else {
+    let Some(value) = vm.heap.get(list_id).get_raw(idx) else {
         return index_out_of_bounds_error(ip, vm);
     };
 
@@ -871,18 +841,17 @@ unsafe fn lidxn(vm: Vm, ip: Ip, args: Lidxn, sp: Sp) -> Control {
 }
 
 #[inline(always)]
-unsafe fn sidx(vm: Vm, ip: Ip, args: Sidx, sp: Sp) -> Control {
+unsafe fn sidx(vm: &mut VmState, ip: Ip, args: Sidx, sp: Sp) -> Control {
     let target = *sp.at(args.target());
     let idx = *sp.at(args.idx());
     let src = *sp.at(args.src());
-    let heap = &mut *vm.heap();
 
     match target {
         ValueRaw::List(list_id) => {
             let ValueRaw::Int(idx) = idx else {
                 return invalid_array_index_error(ip, vm);
             };
-            if heap.get_mut(list_id).set_raw(idx as usize, src).is_err() {
+            if vm.heap.get_mut(list_id).set_raw(idx as usize, src).is_err() {
                 return index_out_of_bounds_error(ip, vm);
             }
         }
@@ -891,7 +860,7 @@ unsafe fn sidx(vm: Vm, ip: Ip, args: Sidx, sp: Sp) -> Control {
                 return invalid_table_key_error(ip, vm);
             };
             // TODO: inline caching
-            Table::insert_raw(heap, table_id, key_id, src);
+            Table::insert_raw(&mut vm.heap, table_id, key_id, src);
         }
         _ => return not_indexable_error(ip, vm),
     }
@@ -900,17 +869,17 @@ unsafe fn sidx(vm: Vm, ip: Ip, args: Sidx, sp: Sp) -> Control {
 }
 
 #[cold]
-unsafe fn not_indexable_error(ip: Ip, vm: Vm) -> Control {
+unsafe fn not_indexable_error(ip: Ip, vm: &mut VmState) -> Control {
     vm_exit!(vm, ip, NotIndexable);
 }
 
 #[cold]
-unsafe fn invalid_array_index_error(ip: Ip, vm: Vm) -> Control {
+unsafe fn invalid_array_index_error(ip: Ip, vm: &mut VmState) -> Control {
     vm_exit!(vm, ip, InvalidArrayIndex);
 }
 
 #[inline(always)]
-unsafe fn sidxn(vm: Vm, ip: Ip, args: Sidxn, sp: Sp) -> Control {
+unsafe fn sidxn(vm: &mut VmState, ip: Ip, args: Sidxn, sp: Sp) -> Control {
     let list = *sp.at(args.target());
     let idx = vm.current_literals().int_unchecked(args.idx()) as usize;
     let src = *sp.at(args.src());
@@ -919,7 +888,7 @@ unsafe fn sidxn(vm: Vm, ip: Ip, args: Sidxn, sp: Sp) -> Control {
         return not_a_list_error(ip, vm);
     };
 
-    if (*vm.heap()).get_mut(list_id).set_raw(idx, src).is_err() {
+    if vm.heap.get_mut(list_id).set_raw(idx, src).is_err() {
         return index_out_of_bounds_error(ip, vm);
     }
 
@@ -927,21 +896,20 @@ unsafe fn sidxn(vm: Vm, ip: Ip, args: Sidxn, sp: Sp) -> Control {
 }
 
 #[cold]
-unsafe fn not_a_list_error(ip: Ip, vm: Vm) -> Control {
+unsafe fn not_a_list_error(ip: Ip, vm: &mut VmState) -> Control {
     vm_exit!(vm, ip, NotAList);
 }
 
 #[cold]
-unsafe fn index_out_of_bounds_error(ip: Ip, vm: Vm) -> Control {
+unsafe fn index_out_of_bounds_error(ip: Ip, vm: &mut VmState) -> Control {
     vm_exit!(vm, ip, IndexOutOfBounds);
 }
 
 #[inline(always)]
-unsafe fn lkey(vm: Vm, ip: Ip, args: Lkey, sp: Sp) -> Control {
+unsafe fn lkey(vm: &mut VmState, ip: Ip, args: Lkey, sp: Sp) -> Control {
     let dst = sp.at(args.dst());
     let target = *sp.at(args.target());
     let key = *sp.at(args.key());
-    let heap = &*vm.heap();
 
     let ValueRaw::Table(table_id) = target else {
         return not_a_table_error(ip, vm);
@@ -952,7 +920,7 @@ unsafe fn lkey(vm: Vm, ip: Ip, args: Lkey, sp: Sp) -> Control {
     };
 
     // TODO: inline caching
-    let Some(value) = heap.get(table_id).get_raw(heap, key_id) else {
+    let Some(value) = vm.heap.get(table_id).get_raw(&vm.heap, key_id) else {
         return missing_key_error(ip, vm);
     };
 
@@ -962,18 +930,17 @@ unsafe fn lkey(vm: Vm, ip: Ip, args: Lkey, sp: Sp) -> Control {
 }
 
 #[inline(always)]
-unsafe fn lkeyc(vm: Vm, ip: Ip, args: Lkeyc, sp: Sp) -> Control {
+unsafe fn lkeyc(vm: &mut VmState, ip: Ip, args: Lkeyc, sp: Sp) -> Control {
     let dst = sp.at(args.dst());
     let target = *sp.at(args.target());
     let key_id = vm.current_literals().str_unchecked(args.key());
-    let heap = &*vm.heap();
 
     let ValueRaw::Table(table_id) = target else {
         return not_a_table_error(ip, vm);
     };
 
     // TODO: inline caching
-    let Some(value) = heap.get(table_id).get_raw(heap, key_id) else {
+    let Some(value) = vm.heap.get(table_id).get_raw(&vm.heap, key_id) else {
         return missing_key_error(ip, vm);
     };
 
@@ -983,12 +950,12 @@ unsafe fn lkeyc(vm: Vm, ip: Ip, args: Lkeyc, sp: Sp) -> Control {
 }
 
 #[cold]
-unsafe fn missing_key_error(ip: Ip, vm: Vm) -> Control {
+unsafe fn missing_key_error(ip: Ip, vm: &mut VmState) -> Control {
     vm_exit!(vm, ip, MissingKey);
 }
 
 #[inline(always)]
-unsafe fn skey(vm: Vm, ip: Ip, args: Skey, sp: Sp) -> Control {
+unsafe fn skey(vm: &mut VmState, ip: Ip, args: Skey, sp: Sp) -> Control {
     let target = *sp.at(args.target());
     let key = *sp.at(args.key());
     let src = *sp.at(args.src());
@@ -1002,23 +969,23 @@ unsafe fn skey(vm: Vm, ip: Ip, args: Skey, sp: Sp) -> Control {
     };
 
     // TODO: inline caching
-    Table::insert_raw(&mut *vm.heap(), table_id, key_id, src);
+    Table::insert_raw(&mut vm.heap, table_id, key_id, src);
 
     dispatch_next(vm, ip, sp)
 }
 
 #[cold]
-unsafe fn not_a_table_error(ip: Ip, vm: Vm) -> Control {
+unsafe fn not_a_table_error(ip: Ip, vm: &mut VmState) -> Control {
     vm_exit!(vm, ip, NotATable);
 }
 
 #[cold]
-unsafe fn invalid_table_key_error(ip: Ip, vm: Vm) -> Control {
+unsafe fn invalid_table_key_error(ip: Ip, vm: &mut VmState) -> Control {
     vm_exit!(vm, ip, InvalidTableKey);
 }
 
 #[inline(always)]
-unsafe fn skeyc(vm: Vm, ip: Ip, args: Skeyc, sp: Sp) -> Control {
+unsafe fn skeyc(vm: &mut VmState, ip: Ip, args: Skeyc, sp: Sp) -> Control {
     let target = *sp.at(args.target());
     let key_id = vm.current_literals().str_unchecked(args.key());
     let src = *sp.at(args.src());
@@ -1028,79 +995,78 @@ unsafe fn skeyc(vm: Vm, ip: Ip, args: Skeyc, sp: Sp) -> Control {
     };
 
     // TODO: inline caching
-    Table::insert_raw(&mut *vm.heap(), table_id, key_id, src);
+    Table::insert_raw(&mut vm.heap, table_id, key_id, src);
 
     dispatch_next(vm, ip, sp)
 }
 
 #[inline(always)]
-unsafe fn lnil(vm: Vm, ip: Ip, args: Lnil, sp: Sp) -> Control {
+unsafe fn lnil(vm: &mut VmState, ip: Ip, args: Lnil, sp: Sp) -> Control {
     *sp.at(args.dst()) = ValueRaw::Nil;
 
     dispatch_next(vm, ip, sp)
 }
 
 #[inline(always)]
-unsafe fn lsmi(vm: Vm, ip: Ip, args: Lsmi, sp: Sp) -> Control {
+unsafe fn lsmi(vm: &mut VmState, ip: Ip, args: Lsmi, sp: Sp) -> Control {
     *sp.at(args.dst()) = ValueRaw::Int(args.v().get() as i64);
 
     dispatch_next(vm, ip, sp)
 }
 
 #[inline(always)]
-unsafe fn lint(vm: Vm, ip: Ip, args: Lint, sp: Sp) -> Control {
+unsafe fn lint(vm: &mut VmState, ip: Ip, args: Lint, sp: Sp) -> Control {
     *sp.at(args.dst()) = ValueRaw::Int(vm.current_literals().int_unchecked(args.id()));
 
     dispatch_next(vm, ip, sp)
 }
 
 #[inline(always)]
-unsafe fn lnum(vm: Vm, ip: Ip, args: Lnum, sp: Sp) -> Control {
+unsafe fn lnum(vm: &mut VmState, ip: Ip, args: Lnum, sp: Sp) -> Control {
     *sp.at(args.dst()) = ValueRaw::Float(vm.current_literals().float_unchecked(args.id()));
 
     dispatch_next(vm, ip, sp)
 }
 
 #[inline(always)]
-unsafe fn lstr(vm: Vm, ip: Ip, args: Lstr, sp: Sp) -> Control {
+unsafe fn lstr(vm: &mut VmState, ip: Ip, args: Lstr, sp: Sp) -> Control {
     *sp.at(args.dst()) = ValueRaw::Str(vm.current_literals().str_unchecked(args.id()));
 
     dispatch_next(vm, ip, sp)
 }
 
 #[inline(always)]
-unsafe fn ltrue(vm: Vm, ip: Ip, args: Ltrue, sp: Sp) -> Control {
+unsafe fn ltrue(vm: &mut VmState, ip: Ip, args: Ltrue, sp: Sp) -> Control {
     *sp.at(args.dst()) = ValueRaw::Bool(true);
 
     dispatch_next(vm, ip, sp)
 }
 
 #[inline(always)]
-unsafe fn lfalse(vm: Vm, ip: Ip, args: Lfalse, sp: Sp) -> Control {
+unsafe fn lfalse(vm: &mut VmState, ip: Ip, args: Lfalse, sp: Sp) -> Control {
     *sp.at(args.dst()) = ValueRaw::Bool(false);
 
     dispatch_next(vm, ip, sp)
 }
 
 #[inline(always)]
-unsafe fn lclosure(vm: Vm, ip: Ip, args: Lclosure, sp: Sp) -> Control {
+unsafe fn lclosure(vm: &mut VmState, ip: Ip, args: Lclosure, sp: Sp) -> Control {
     vm.maybe_gc();
 
     let dst = sp.at(args.dst());
     let proto_id = vm.current_literals().closure_unchecked(args.id());
 
-    let heap = &mut *vm.heap();
-    let closure_id = Closure::alloc(heap, proto_id);
+    let closure_id = Closure::alloc(&mut vm.heap, proto_id);
 
-    let nuv = heap.get(proto_id).upvalues.len();
+    let nuv = vm.heap.get(proto_id).upvalues.len();
     for index in 0..nuv {
-        let desc = heap.get(proto_id).upvalues[index];
+        let desc = vm.heap.get(proto_id).upvalues[index];
         let value = match desc {
             UpvalueDescriptor::Rec => ValueRaw::Closure(closure_id),
             UpvalueDescriptor::Reg(reg) => *sp.at(reg),
             UpvalueDescriptor::Uv(uv) => *vm.current_upvalues().at(uv),
         };
-        heap.get_mut(closure_id).upvalues[index] = value;
+        vm.heap.get_mut(closure_id).upvalues[index] = value;
     }
 
     *dst = ValueRaw::Closure(closure_id);
@@ -1109,7 +1075,7 @@ unsafe fn lclosure(vm: Vm, ip: Ip, args: Lclosure, sp: Sp) -> Control {
 }
 
 #[inline(always)]
-unsafe fn lfunc(vm: Vm, ip: Ip, args: Lfunc, sp: Sp) -> Control {
+unsafe fn lfunc(vm: &mut VmState, ip: Ip, args: Lfunc, sp: Sp) -> Control {
     let dst = sp.at(args.dst());
     let func_id = vm.get_function_in_current_module(args.id());
 
@@ -1119,7 +1085,7 @@ unsafe fn lfunc(vm: Vm, ip: Ip, args: Lfunc, sp: Sp) -> Control {
 }
 
 #[inline(always)]
-unsafe fn lhost(vm: Vm, ip: Ip, args: Lhost, sp: Sp) -> Control {
+unsafe fn lhost(vm: &mut VmState, ip: Ip, args: Lhost, sp: Sp) -> Control {
     let dst = sp.at(args.dst());
     let func_id = vm.get_host_function(args.id());
 
@@ -1129,13 +1095,13 @@ unsafe fn lhost(vm: Vm, ip: Ip, args: Lhost, sp: Sp) -> Control {
 }
 
 #[inline(always)]
-unsafe fn llist(vm: Vm, ip: Ip, args: Llist, sp: Sp) -> Control {
+unsafe fn llist(vm: &mut VmState, ip: Ip, args: Llist, sp: Sp) -> Control {
     vm.maybe_gc();
 
     let dst = sp.at(args.dst());
     let len = args.cap().zx();
 
-    let list_id = List::alloc_zeroed(&mut *vm.heap(), len);
+    let list_id = List::alloc_zeroed(&mut vm.heap, len);
 
     *dst = ValueRaw::List(list_id);
 
@@ -1143,13 +1109,13 @@ unsafe fn llist(vm: Vm, ip: Ip, args: Llist, sp: Sp) -> Control {
 }
 
 #[inline(always)]
-unsafe fn ltable(vm: Vm, ip: Ip, args: Ltable, sp: Sp) -> Control {
+unsafe fn ltable(vm: &mut VmState, ip: Ip, args: Ltable, sp: Sp) -> Control {
     vm.maybe_gc();
 
     let dst = sp.at(args.dst());
     let len = args.cap().zx();
 
-    let table_id = Table::alloc(&mut *vm.heap(), len);
+    let table_id = Table::alloc(&mut vm.heap, len);
 
     *dst = ValueRaw::Table(table_id);
 
@@ -1157,14 +1123,14 @@ unsafe fn ltable(vm: Vm, ip: Ip, args: Ltable, sp: Sp) -> Control {
 }
 
 #[inline(always)]
-unsafe fn jmp(vm: Vm, ip: Ip, args: Jmp, sp: Sp) -> Control {
+unsafe fn jmp(vm: &mut VmState, ip: Ip, args: Jmp, sp: Sp) -> Control {
     let ip = ip.offset(args.rel().sz());
 
     dispatch_current(vm, ip, sp)
 }
 
 #[inline(always)]
-unsafe fn forloop(vm: Vm, ip: Ip, args: Forloop, sp: Sp) -> Control {
+unsafe fn forloop(vm: &mut VmState, ip: Ip, args: Forloop, sp: Sp) -> Control {
     let dst = sp.at(args.dst());
 
     use ValueRaw::*;
@@ -1181,7 +1147,7 @@ unsafe fn forloop(vm: Vm, ip: Ip, args: Forloop, sp: Sp) -> Control {
 }
 
 #[inline(always)]
-unsafe fn isnil(vm: Vm, ip: Ip, args: Isnil, sp: Sp) -> Control {
+unsafe fn isnil(vm: &mut VmState, ip: Ip, args: Isnil, sp: Sp) -> Control {
     // isnil v
     // jmp offset
 
@@ -1198,7 +1164,7 @@ unsafe fn isnil(vm: Vm, ip: Ip, args: Isnil, sp: Sp) -> Control {
 }
 
 #[inline(always)]
-unsafe fn isnotnil(vm: Vm, ip: Ip, args: Isnotnil, sp: Sp) -> Control {
+unsafe fn isnotnil(vm: &mut VmState, ip: Ip, args: Isnotnil, sp: Sp) -> Control {
     // isnotnil v
     // jmp offset
 
@@ -1215,7 +1181,7 @@ unsafe fn isnotnil(vm: Vm, ip: Ip, args: Isnotnil, sp: Sp) -> Control {
 }
 
 #[inline(always)]
-unsafe fn istrue(vm: Vm, ip: Ip, args: Istrue, sp: Sp) -> Control {
+unsafe fn istrue(vm: &mut VmState, ip: Ip, args: Istrue, sp: Sp) -> Control {
     // istrue v
     // jmp offset
 
@@ -1232,7 +1198,7 @@ unsafe fn istrue(vm: Vm, ip: Ip, args: Istrue, sp: Sp) -> Control {
 }
 
 #[inline(always)]
-unsafe fn isfalse(vm: Vm, ip: Ip, args: Isfalse, sp: Sp) -> Control {
+unsafe fn isfalse(vm: &mut VmState, ip: Ip, args: Isfalse, sp: Sp) -> Control {
     // isfalse v
     // jmp offset
 
@@ -1249,7 +1215,7 @@ unsafe fn isfalse(vm: Vm, ip: Ip, args: Isfalse, sp: Sp) -> Control {
 }
 
 #[inline(always)]
-unsafe fn iseqs(vm: Vm, ip: Ip, args: Iseqs, sp: Sp) -> Control {
+unsafe fn iseqs(vm: &mut VmState, ip: Ip, args: Iseqs, sp: Sp) -> Control {
     // iseqs v
     // jmp offset
 
@@ -1263,8 +1229,7 @@ unsafe fn iseqs(vm: Vm, ip: Ip, args: Iseqs, sp: Sp) -> Control {
         return dispatch_current(vm, ip, sp);
     };
 
-    let heap = &*vm.heap();
-    if heap.get(lhs_id).as_str() == heap.get(rhs_id).as_str() {
+    if vm.heap.get(lhs_id).as_str() == vm.heap.get(rhs_id).as_str() {
         // skip `jmp`
         let ip = ip.offset(2);
         dispatch_current(vm, ip, sp)
@@ -1276,7 +1241,7 @@ unsafe fn iseqs(vm: Vm, ip: Ip, args: Iseqs, sp: Sp) -> Control {
 }
 
 #[inline(always)]
-unsafe fn isnes(vm: Vm, ip: Ip, args: Isnes, sp: Sp) -> Control {
+unsafe fn isnes(vm: &mut VmState, ip: Ip, args: Isnes, sp: Sp) -> Control {
     // isnes v
     // jmp offset
 
@@ -1290,8 +1255,7 @@ unsafe fn isnes(vm: Vm, ip: Ip, args: Isnes, sp: Sp) -> Control {
         return dispatch_current(vm, ip, sp);
     };
 
-    let heap = &*vm.heap();
-    if heap.get(lhs_id).as_str() != heap.get(rhs_id).as_str() {
+    if vm.heap.get(lhs_id).as_str() != vm.heap.get(rhs_id).as_str() {
         // skip `jmp`
         let ip = ip.offset(2);
         dispatch_current(vm, ip, sp)
@@ -1303,7 +1267,7 @@ unsafe fn isnes(vm: Vm, ip: Ip, args: Isnes, sp: Sp) -> Control {
 }
 
 #[inline(always)]
-unsafe fn iseqi(vm: Vm, ip: Ip, args: Iseqi, sp: Sp) -> Control {
+unsafe fn iseqi(vm: &mut VmState, ip: Ip, args: Iseqi, sp: Sp) -> Control {
     // iseqi v
     // jmp offset
 
@@ -1332,7 +1296,7 @@ unsafe fn iseqi(vm: Vm, ip: Ip, args: Iseqi, sp: Sp) -> Control {
 }
 
 #[inline(always)]
-unsafe fn isnei(vm: Vm, ip: Ip, args: Isnei, sp: Sp) -> Control {
+unsafe fn isnei(vm: &mut VmState, ip: Ip, args: Isnei, sp: Sp) -> Control {
     // isnei v
     // jmp offset
 
@@ -1361,7 +1325,7 @@ unsafe fn isnei(vm: Vm, ip: Ip, args: Isnei, sp: Sp) -> Control {
 }
 
 #[inline(always)]
-unsafe fn iseqf(vm: Vm, ip: Ip, args: Iseqf, sp: Sp) -> Control {
+unsafe fn iseqf(vm: &mut VmState, ip: Ip, args: Iseqf, sp: Sp) -> Control {
     // iseqf v
     // jmp offset
 
@@ -1390,7 +1354,7 @@ unsafe fn iseqf(vm: Vm, ip: Ip, args: Iseqf, sp: Sp) -> Control {
 }
 
 #[inline(always)]
-unsafe fn isnef(vm: Vm, ip: Ip, args: Isnef, sp: Sp) -> Control {
+unsafe fn isnef(vm: &mut VmState, ip: Ip, args: Isnef, sp: Sp) -> Control {
     // isnef v
     // jmp offset
 
@@ -1430,8 +1394,7 @@ macro_rules! try_compare {
             (Int(lhs), Float(rhs)) => (lhs as f64) $op rhs,
             (Str(lhs), Str(rhs)) => {
                 // TODO: string interning
-                let heap = &*$vm.heap();
-                heap.get(lhs).as_str() $op heap.get(rhs).as_str()
+                $vm.heap.get(lhs).as_str() $op $vm.heap.get(rhs).as_str()
             }
             _ => if $fail {
                 vm_exit!($vm, $ip, CmpTypeError)
@@ -1443,7 +1406,7 @@ macro_rules! try_compare {
 }
 
 #[inline(always)]
-unsafe fn islt(vm: Vm, ip: Ip, args: Islt, sp: Sp) -> Control {
+unsafe fn islt(vm: &mut VmState, ip: Ip, args: Islt, sp: Sp) -> Control {
     let lhs = *sp.at(args.lhs());
     let rhs = *sp.at(args.rhs());
 
@@ -1457,7 +1420,7 @@ unsafe fn islt(vm: Vm, ip: Ip, args: Islt, sp: Sp) -> Control {
 }
 
 #[inline(always)]
-unsafe fn isle(vm: Vm, ip: Ip, args: Isle, sp: Sp) -> Control {
+unsafe fn isle(vm: &mut VmState, ip: Ip, args: Isle, sp: Sp) -> Control {
     let lhs = *sp.at(args.lhs());
     let rhs = *sp.at(args.rhs());
 
@@ -1471,7 +1434,7 @@ unsafe fn isle(vm: Vm, ip: Ip, args: Isle, sp: Sp) -> Control {
 }
 
 #[inline(always)]
-unsafe fn isgt(vm: Vm, ip: Ip, args: Isgt, sp: Sp) -> Control {
+unsafe fn isgt(vm: &mut VmState, ip: Ip, args: Isgt, sp: Sp) -> Control {
     let lhs = *sp.at(args.lhs());
     let rhs = *sp.at(args.rhs());
 
@@ -1485,7 +1448,7 @@ unsafe fn isgt(vm: Vm, ip: Ip, args: Isgt, sp: Sp) -> Control {
 }
 
 #[inline(always)]
-unsafe fn isge(vm: Vm, ip: Ip, args: Isge, sp: Sp) -> Control {
+unsafe fn isge(vm: &mut VmState, ip: Ip, args: Isge, sp: Sp) -> Control {
     let lhs = *sp.at(args.lhs());
     let rhs = *sp.at(args.rhs());
 
@@ -1499,7 +1462,7 @@ unsafe fn isge(vm: Vm, ip: Ip, args: Isge, sp: Sp) -> Control {
 }
 
 #[inline(always)]
-unsafe fn iseq(vm: Vm, ip: Ip, args: Iseq, sp: Sp) -> Control {
+unsafe fn iseq(vm: &mut VmState, ip: Ip, args: Iseq, sp: Sp) -> Control {
     let lhs = *sp.at(args.lhs());
     let rhs = *sp.at(args.rhs());
 
@@ -1513,7 +1476,7 @@ unsafe fn iseq(vm: Vm, ip: Ip, args: Iseq, sp: Sp) -> Control {
 }
 
 #[inline(always)]
-unsafe fn isne(vm: Vm, ip: Ip, args: Isne, sp: Sp) -> Control {
+unsafe fn isne(vm: &mut VmState, ip: Ip, args: Isne, sp: Sp) -> Control {
     let lhs = *sp.at(args.lhs());
     let rhs = *sp.at(args.rhs());
 
@@ -1527,7 +1490,7 @@ unsafe fn isne(vm: Vm, ip: Ip, args: Isne, sp: Sp) -> Control {
 }
 
 #[inline(always)]
-unsafe fn isltv(vm: Vm, ip: Ip, args: Isltv, sp: Sp) -> Control {
+unsafe fn isltv(vm: &mut VmState, ip: Ip, args: Isltv, sp: Sp) -> Control {
     let dst = sp.at(args.dst());
     let lhs = *sp.at(args.lhs());
     let rhs = *sp.at(args.rhs());
@@ -1540,7 +1503,7 @@ unsafe fn isltv(vm: Vm, ip: Ip, args: Isltv, sp: Sp) -> Control {
 }
 
 #[inline(always)]
-unsafe fn islev(vm: Vm, ip: Ip, args: Islev, sp: Sp) -> Control {
+unsafe fn islev(vm: &mut VmState, ip: Ip, args: Islev, sp: Sp) -> Control {
     let dst = sp.at(args.dst());
     let lhs = *sp.at(args.lhs());
     let rhs = *sp.at(args.rhs());
@@ -1553,7 +1516,7 @@ unsafe fn islev(vm: Vm, ip: Ip, args: Islev, sp: Sp) -> Control {
 }
 
 #[inline(always)]
-unsafe fn isgtv(vm: Vm, ip: Ip, args: Isgtv, sp: Sp) -> Control {
+unsafe fn isgtv(vm: &mut VmState, ip: Ip, args: Isgtv, sp: Sp) -> Control {
     let dst = sp.at(args.dst());
     let lhs = *sp.at(args.lhs());
     let rhs = *sp.at(args.rhs());
@@ -1566,7 +1529,7 @@ unsafe fn isgtv(vm: Vm, ip: Ip, args: Isgtv, sp: Sp) -> Control {
 }
 
 #[inline(always)]
-unsafe fn isgev(vm: Vm, ip: Ip, args: Isgev, sp: Sp) -> Control {
+unsafe fn isgev(vm: &mut VmState, ip: Ip, args: Isgev, sp: Sp) -> Control {
     let dst = sp.at(args.dst());
     let lhs = *sp.at(args.lhs());
     let rhs = *sp.at(args.rhs());
@@ -1579,7 +1542,7 @@ unsafe fn isgev(vm: Vm, ip: Ip, args: Isgev, sp: Sp) -> Control {
 }
 
 #[inline(always)]
-unsafe fn iseqv(vm: Vm, ip: Ip, args: Iseqv, sp: Sp) -> Control {
+unsafe fn iseqv(vm: &mut VmState, ip: Ip, args: Iseqv, sp: Sp) -> Control {
     let dst = sp.at(args.dst());
     let lhs = *sp.at(args.lhs());
     let rhs = *sp.at(args.rhs());
@@ -1592,7 +1555,7 @@ unsafe fn iseqv(vm: Vm, ip: Ip, args: Iseqv, sp: Sp) -> Control {
 }
 
 #[inline(always)]
-unsafe fn isnev(vm: Vm, ip: Ip, args: Isnev, sp: Sp) -> Control {
+unsafe fn isnev(vm: &mut VmState, ip: Ip, args: Isnev, sp: Sp) -> Control {
     let dst = sp.at(args.dst());
     let lhs = *sp.at(args.lhs());
     let rhs = *sp.at(args.rhs());
@@ -1628,7 +1591,7 @@ macro_rules! try_arith_eval {
 }
 
 #[inline(always)]
-unsafe fn addvv(vm: Vm, ip: Ip, args: Addvv, sp: Sp) -> Control {
+unsafe fn addvv(vm: &mut VmState, ip: Ip, args: Addvv, sp: Sp) -> Control {
     let dst = sp.at(args.dst());
     let lhs = *sp.at(args.lhs());
     let rhs = *sp.at(args.rhs());
@@ -1639,7 +1602,7 @@ unsafe fn addvv(vm: Vm, ip: Ip, args: Addvv, sp: Sp) -> Control {
 }
 
 #[inline(always)]
-unsafe fn addvn(vm: Vm, ip: Ip, args: Addvn, sp: Sp) -> Control {
+unsafe fn addvn(vm: &mut VmState, ip: Ip, args: Addvn, sp: Sp) -> Control {
     let dst = sp.at(args.dst());
     let lhs = *sp.at(args.lhs());
     let rhs = vm.current_literals().int_or_float_unchecked(args.rhs());
@@ -1650,7 +1613,7 @@ unsafe fn addvn(vm: Vm, ip: Ip, args: Addvn, sp: Sp) -> Control {
 }
 
 #[inline(always)]
-unsafe fn addnv(vm: Vm, ip: Ip, args: Addnv, sp: Sp) -> Control {
+unsafe fn addnv(vm: &mut VmState, ip: Ip, args: Addnv, sp: Sp) -> Control {
     let dst = sp.at(args.dst());
     let lhs = vm.current_literals().int_or_float_unchecked(args.lhs());
     let rhs = *sp.at(args.rhs());
@@ -1661,7 +1624,7 @@ unsafe fn addnv(vm: Vm, ip: Ip, args: Addnv, sp: Sp) -> Control {
 }
 
 #[inline(always)]
-unsafe fn subvv(vm: Vm, ip: Ip, args: Subvv, sp: Sp) -> Control {
+unsafe fn subvv(vm: &mut VmState, ip: Ip, args: Subvv, sp: Sp) -> Control {
     let dst = sp.at(args.dst());
     let lhs = *sp.at(args.lhs());
     let rhs = *sp.at(args.rhs());
@@ -1672,7 +1635,7 @@ unsafe fn subvv(vm: Vm, ip: Ip, args: Subvv, sp: Sp) -> Control {
 }
 
 #[inline(always)]
-unsafe fn subvn(vm: Vm, ip: Ip, args: Subvn, sp: Sp) -> Control {
+unsafe fn subvn(vm: &mut VmState, ip: Ip, args: Subvn, sp: Sp) -> Control {
     let dst = sp.at(args.dst());
     let lhs = *sp.at(args.lhs());
     let rhs = vm.current_literals().int_or_float_unchecked(args.rhs());
@@ -1683,7 +1646,7 @@ unsafe fn subvn(vm: Vm, ip: Ip, args: Subvn, sp: Sp) -> Control {
 }
 
 #[inline(always)]
-unsafe fn subnv(vm: Vm, ip: Ip, args: Subnv, sp: Sp) -> Control {
+unsafe fn subnv(vm: &mut VmState, ip: Ip, args: Subnv, sp: Sp) -> Control {
     let dst = sp.at(args.dst());
     let lhs = vm.current_literals().int_or_float_unchecked(args.lhs());
     let rhs = *sp.at(args.rhs());
@@ -1694,7 +1657,7 @@ unsafe fn subnv(vm: Vm, ip: Ip, args: Subnv, sp: Sp) -> Control {
 }
 
 #[inline(always)]
-unsafe fn mulvv(vm: Vm, ip: Ip, args: Mulvv, sp: Sp) -> Control {
+unsafe fn mulvv(vm: &mut VmState, ip: Ip, args: Mulvv, sp: Sp) -> Control {
     let dst = sp.at(args.dst());
     let lhs = *sp.at(args.lhs());
     let rhs = *sp.at(args.rhs());
@@ -1705,7 +1668,7 @@ unsafe fn mulvv(vm: Vm, ip: Ip, args: Mulvv, sp: Sp) -> Control {
 }
 
 #[inline(always)]
-unsafe fn mulvn(vm: Vm, ip: Ip, args: Mulvn, sp: Sp) -> Control {
+unsafe fn mulvn(vm: &mut VmState, ip: Ip, args: Mulvn, sp: Sp) -> Control {
     let dst = sp.at(args.dst());
     let lhs = *sp.at(args.lhs());
     let rhs = vm.current_literals().int_or_float_unchecked(args.rhs());
@@ -1716,7 +1679,7 @@ unsafe fn mulvn(vm: Vm, ip: Ip, args: Mulvn, sp: Sp) -> Control {
 }
 
 #[inline(always)]
-unsafe fn mulnv(vm: Vm, ip: Ip, args: Mulnv, sp: Sp) -> Control {
+unsafe fn mulnv(vm: &mut VmState, ip: Ip, args: Mulnv, sp: Sp) -> Control {
     let dst = sp.at(args.dst());
     let lhs = vm.current_literals().int_or_float_unchecked(args.lhs());
     let rhs = *sp.at(args.rhs());
@@ -1755,7 +1718,7 @@ macro_rules! try_div_eval {
 }
 
 #[inline(always)]
-unsafe fn divvv(vm: Vm, ip: Ip, args: Divvv, sp: Sp) -> Control {
+unsafe fn divvv(vm: &mut VmState, ip: Ip, args: Divvv, sp: Sp) -> Control {
     let dst = sp.at(args.dst());
     let lhs = *sp.at(args.lhs());
     let rhs = *sp.at(args.rhs());
@@ -1766,7 +1729,7 @@ unsafe fn divvv(vm: Vm, ip: Ip, args: Divvv, sp: Sp) -> Control {
 }
 
 #[inline(always)]
-unsafe fn divvn(vm: Vm, ip: Ip, args: Divvn, sp: Sp) -> Control {
+unsafe fn divvn(vm: &mut VmState, ip: Ip, args: Divvn, sp: Sp) -> Control {
     let dst = sp.at(args.dst());
     let lhs = *sp.at(args.lhs());
     let rhs = vm.current_literals().int_or_float_unchecked(args.rhs());
@@ -1777,7 +1740,7 @@ unsafe fn divvn(vm: Vm, ip: Ip, args: Divvn, sp: Sp) -> Control {
 }
 
 #[inline(always)]
-unsafe fn divnv(vm: Vm, ip: Ip, args: Divnv, sp: Sp) -> Control {
+unsafe fn divnv(vm: &mut VmState, ip: Ip, args: Divnv, sp: Sp) -> Control {
     let dst = sp.at(args.dst());
     let lhs = vm.current_literals().int_or_float_unchecked(args.lhs());
     let rhs = *sp.at(args.rhs());
@@ -1816,7 +1779,7 @@ macro_rules! try_rem_eval {
 }
 
 #[inline(always)]
-unsafe fn remvv(vm: Vm, ip: Ip, args: Remvv, sp: Sp) -> Control {
+unsafe fn remvv(vm: &mut VmState, ip: Ip, args: Remvv, sp: Sp) -> Control {
     let dst = sp.at(args.dst());
     let lhs = *sp.at(args.lhs());
     let rhs = *sp.at(args.rhs());
@@ -1827,7 +1790,7 @@ unsafe fn remvv(vm: Vm, ip: Ip, args: Remvv, sp: Sp) -> Control {
 }
 
 #[inline(always)]
-unsafe fn remvn(vm: Vm, ip: Ip, args: Remvn, sp: Sp) -> Control {
+unsafe fn remvn(vm: &mut VmState, ip: Ip, args: Remvn, sp: Sp) -> Control {
     let dst = sp.at(args.dst());
     let lhs = *sp.at(args.lhs());
     let rhs = vm.current_literals().int_or_float_unchecked(args.rhs());
@@ -1838,7 +1801,7 @@ unsafe fn remvn(vm: Vm, ip: Ip, args: Remvn, sp: Sp) -> Control {
 }
 
 #[inline(always)]
-unsafe fn remnv(vm: Vm, ip: Ip, args: Remnv, sp: Sp) -> Control {
+unsafe fn remnv(vm: &mut VmState, ip: Ip, args: Remnv, sp: Sp) -> Control {
     let dst = sp.at(args.dst());
     let lhs = vm.current_literals().int_or_float_unchecked(args.lhs());
     let rhs = *sp.at(args.rhs());
@@ -1849,7 +1812,7 @@ unsafe fn remnv(vm: Vm, ip: Ip, args: Remnv, sp: Sp) -> Control {
 }
 
 #[inline(always)]
-unsafe fn unm(vm: Vm, ip: Ip, args: Unm, sp: Sp) -> Control {
+unsafe fn unm(vm: &mut VmState, ip: Ip, args: Unm, sp: Sp) -> Control {
     let dst = sp.at(args.dst());
     let rhs = *sp.at(args.rhs());
 
@@ -1870,7 +1833,7 @@ unsafe fn unm(vm: Vm, ip: Ip, args: Unm, sp: Sp) -> Control {
 }
 
 #[inline(always)]
-unsafe fn not(vm: Vm, ip: Ip, args: Not, sp: Sp) -> Control {
+unsafe fn not(vm: &mut VmState, ip: Ip, args: Not, sp: Sp) -> Control {
     let dst = sp.at(args.dst());
     let rhs = *sp.at(args.rhs());
 
@@ -1880,7 +1843,7 @@ unsafe fn not(vm: Vm, ip: Ip, args: Not, sp: Sp) -> Control {
 }
 
 #[inline(always)]
-unsafe fn call(vm: Vm, ip: Ip, args: Call, sp: Sp) -> Control {
+unsafe fn call(vm: &mut VmState, ip: Ip, args: Call, sp: Sp) -> Control {
     let ret = args.dst();
     let callee = *sp.at(args.callee());
     let nargs = args.args().get();
@@ -1889,29 +1852,28 @@ unsafe fn call(vm: Vm, ip: Ip, args: Call, sp: Sp) -> Control {
 }
 
 #[cold]
-unsafe fn arity_mismatch_error(ip: Ip, vm: Vm) -> Control {
+unsafe fn arity_mismatch_error(ip: Ip, vm: &mut VmState) -> Control {
     vm_exit!(vm, ip, ArityMismatch)
 }
 
 #[cold]
-unsafe fn not_callable_error(ip: Ip, vm: Vm) -> Control {
+unsafe fn not_callable_error(ip: Ip, vm: &mut VmState) -> Control {
     vm_exit!(vm, ip, NotCallable)
 }
 
 #[inline(always)]
-unsafe fn fastcall(vm: Vm, ip: Ip, args: Fastcall, sp: Sp) -> Control {
+unsafe fn fastcall(vm: &mut VmState, ip: Ip, args: Fastcall, sp: Sp) -> Control {
     let ret = args.dst();
     let callee = vm.get_function_in_current_module(args.id());
 
     // SAFETY: We're in the middle of executing bytecode, so current call frame is guaranteed
     // to have a script callee.
-    let heap = &*vm.heap();
     let current_function = vm
         .current_frame()
         .callee
-        .into_script_func(heap)
+        .into_script_func(&vm.heap)
         .unwrap_unchecked();
-    let current_function_start = Function::code_raw(heap, current_function);
+    let current_function_start = Function::code_raw(&vm.heap, current_function);
     // Return addr points to the next instruction after the call instruction.
     let return_addr = 1 + ip.offset_from_unsigned(current_function_start) as u32;
 
@@ -1921,21 +1883,20 @@ unsafe fn fastcall(vm: Vm, ip: Ip, args: Fastcall, sp: Sp) -> Control {
 }
 
 #[inline(always)]
-unsafe fn hostcall(vm: Vm, ip: Ip, args: Hostcall, sp: Sp) -> Control {
+unsafe fn hostcall(vm: &mut VmState, ip: Ip, args: Hostcall, sp: Sp) -> Control {
     let ret = args.dst();
     let callee = vm.get_host_function(args.id());
 
-    let heap = &*vm.heap();
-    let nargs = heap.get(callee).arity;
+    let nargs = vm.heap.get(callee).arity;
 
     // SAFETY: We're in the middle of executing bytecode, so current call frame is guaranteed
     // to have a script callee.
     let current_function = vm
         .current_frame()
         .callee
-        .into_script_func(heap)
+        .into_script_func(&vm.heap)
         .unwrap_unchecked();
-    let current_function_start = Function::code_raw(heap, current_function);
+    let current_function_start = Function::code_raw(&vm.heap, current_function);
     // Return addr points to the next instruction after the call instruction.
     let return_addr = 1 + ip.offset_from_unsigned(current_function_start) as u32;
 
@@ -1947,14 +1908,14 @@ unsafe fn hostcall(vm: Vm, ip: Ip, args: Hostcall, sp: Sp) -> Control {
 }
 
 #[inline(always)]
-unsafe fn import(vm: Vm, ip: Ip, args: Import, sp: Sp) -> Control {
+unsafe fn import(vm: &mut VmState, ip: Ip, args: Import, sp: Sp) -> Control {
     let info_id = vm.current_literals().import_proto_unchecked(args.id());
-    let spec = (*vm.heap()).get(info_id).spec;
-    let Some(module_id) = (*vm.0.as_ptr()).registry.get(&*vm.heap(), spec) else {
+    let spec = vm.heap.get(info_id).spec;
+    let Some(module_id) = vm.registry.get(&vm.heap, spec) else {
         return module_not_found_error(ip, vm);
     };
 
-    let binding_count = match &(*vm.heap()).get(info_id).bindings {
+    let binding_count = match &vm.heap.get(info_id).bindings {
         ImportBindings::Bare(ImportBinding::Reg(dst)) => {
             // load the whole module object
             *sp.at(*dst) = ValueRaw::NativeModuleProto(module_id);
@@ -1970,12 +1931,11 @@ unsafe fn import(vm: Vm, ip: Ip, args: Import, sp: Sp) -> Control {
 
     // load parts of the module
     for index in 0..binding_count {
-        let (key, dst) = match &(*vm.heap()).get(info_id).bindings {
+        let (key, dst) = match &vm.heap.get(info_id).bindings {
             ImportBindings::Named(items) => items[index],
             ImportBindings::Bare(_) => core::hint::unreachable_unchecked(),
         };
-        let heap = &*vm.heap();
-        let Some(item_id) = heap.get(module_id).get(heap.get(key).as_str()) else {
+        let Some(item_id) = vm.heap.get(module_id).get(vm.heap.get(key).as_str()) else {
             return module_item_not_found_error(ip, vm);
         };
         match dst {
@@ -1990,41 +1950,40 @@ unsafe fn import(vm: Vm, ip: Ip, args: Import, sp: Sp) -> Control {
 }
 
 #[cold]
-unsafe fn module_not_found_error(ip: Ip, vm: Vm) -> Control {
+unsafe fn module_not_found_error(ip: Ip, vm: &mut VmState) -> Control {
     vm_exit!(vm, ip, ModuleNotFound);
 }
 
 #[cold]
-unsafe fn module_item_not_found_error(ip: Ip, vm: Vm) -> Control {
+unsafe fn module_item_not_found_error(ip: Ip, vm: &mut VmState) -> Control {
     vm_exit!(vm, ip, ModuleItemNotFound);
 }
 
 #[inline(always)]
-unsafe fn iter(vm: Vm, ip: Ip, args: Iter, sp: Sp) -> Control {
+unsafe fn iter(vm: &mut VmState, ip: Ip, args: Iter, sp: Sp) -> Control {
     let dst = sp.at(args.dst());
     let target = *sp.at(args.target());
 
     match target {
         ValueRaw::List(list_id) => {
-            let iterator = make_list_iter_raw(&mut *vm.heap(), list_id);
+            let iterator = make_list_iter_raw(&mut vm.heap, list_id);
             *dst = ValueRaw::HostFunction(iterator);
         }
         ValueRaw::Function(func_id) => {
-            if (*vm.heap()).get(func_id).arity() != 0 {
+            if vm.heap.get(func_id).arity() != 0 {
                 return not_iterable_error(ip, vm);
             }
             *dst = ValueRaw::Function(func_id);
         }
         ValueRaw::Closure(closure_id) => {
-            let heap = &*vm.heap();
-            let func_id = heap.get(closure_id).func;
-            if heap.get(func_id).arity() != 0 {
+            let func_id = vm.heap.get(closure_id).func;
+            if vm.heap.get(func_id).arity() != 0 {
                 return not_iterable_error(ip, vm);
             }
             *dst = ValueRaw::Closure(closure_id);
         }
         ValueRaw::HostFunction(host_id) => {
-            if (*vm.heap()).get(host_id).arity != 0 {
+            if vm.heap.get(host_id).arity != 0 {
                 return not_iterable_error(ip, vm);
             }
             *dst = ValueRaw::HostFunction(host_id);
@@ -2036,12 +1995,12 @@ unsafe fn iter(vm: Vm, ip: Ip, args: Iter, sp: Sp) -> Control {
 }
 
 #[cold]
-unsafe fn not_iterable_error(ip: Ip, vm: Vm) -> Control {
+unsafe fn not_iterable_error(ip: Ip, vm: &mut VmState) -> Control {
     vm_exit!(vm, ip, NotIterable);
 }
 
 #[inline(always)]
-unsafe fn ret(vm: Vm, ip: Ip, args: Ret, sp: Sp) -> Control {
+unsafe fn ret(vm: &mut VmState, ip: Ip, args: Ret, sp: Sp) -> Control {
     let (sp, ip) = match return_from_call(vm) {
         Some(v) => v,
         None => return Control::stop(),
@@ -2051,7 +2010,7 @@ unsafe fn ret(vm: Vm, ip: Ip, args: Ret, sp: Sp) -> Control {
 }
 
 #[inline(always)]
-unsafe fn retv(vm: Vm, ip: Ip, args: Retv, sp: Sp) -> Control {
+unsafe fn retv(vm: &mut VmState, ip: Ip, args: Retv, sp: Sp) -> Control {
     *sp.ret() = *sp.at(args.src());
 
     let (sp, ip) = match return_from_call(vm) {
@@ -2063,7 +2022,7 @@ unsafe fn retv(vm: Vm, ip: Ip, args: Retv, sp: Sp) -> Control {
 }
 
 #[inline(always)]
-unsafe fn stop(vm: Vm, ip: Ip, args: Stop, sp: Sp) -> Control {
+unsafe fn stop(vm: &mut VmState, ip: Ip, args: Stop, sp: Sp) -> Control {
     Control::stop()
 }
 
@@ -2072,25 +2031,24 @@ unsafe fn do_generic_call(
     callee: ValueRaw,
     ret: Reg,
     nargs: u8,
-    vm: Vm,
+    vm: &mut VmState,
     sp: Sp,
     ip: Ip,
 ) -> Control {
     // SAFETY: We're in the middle of executing bytecode, so current call frame is guaranteed
     // to have a script callee.
-    let heap = &*vm.heap();
     let current_function = vm
         .current_frame()
         .callee
-        .into_script_func(heap)
+        .into_script_func(&vm.heap)
         .unwrap_unchecked();
-    let current_function_start = Function::code_raw(heap, current_function);
+    let current_function_start = Function::code_raw(&vm.heap, current_function);
     // Return addr points to the next instruction after the call instruction.
     let return_addr = 1 + ip.offset_from_unsigned(current_function_start) as u32;
 
     match callee {
         ValueRaw::Function(func_id) => {
-            if heap.get(func_id).nparams != nargs {
+            if vm.heap.get(func_id).nparams != nargs {
                 return arity_mismatch_error(ip, vm);
             }
 
@@ -2098,8 +2056,8 @@ unsafe fn do_generic_call(
             dispatch_current(vm, ip, sp)
         }
         ValueRaw::Closure(closure_id) => {
-            let func_id = heap.get(closure_id).func;
-            if heap.get(func_id).nparams != nargs {
+            let func_id = vm.heap.get(closure_id).func;
+            if vm.heap.get(func_id).nparams != nargs {
                 return arity_mismatch_error(ip, vm);
             }
 
@@ -2107,7 +2065,7 @@ unsafe fn do_generic_call(
             dispatch_current(vm, ip, sp)
         }
         ValueRaw::HostFunction(host_id) => {
-            if heap.get(host_id).arity != nargs {
+            if vm.heap.get(host_id).arity != nargs {
                 return arity_mismatch_error(ip, vm);
             }
 
@@ -2139,14 +2097,18 @@ unsafe fn do_generic_call(
 ///
 /// Therefore `frame[N][6] == frame[N+1][0]`.
 #[inline(always)]
-unsafe fn prepare_call(callee: Id<Function>, ret: Reg, vm: Vm, return_addr: u32) -> (Sp, Ip) {
+unsafe fn prepare_call(
+    callee: Id<Function>,
+    ret: Reg,
+    vm: &mut VmState,
+    return_addr: u32,
+) -> (Sp, Ip) {
     // See doc comment.
     let stack_base = vm.current_frame().stack_base + (ret.get() as u32);
-    let heap = &*vm.heap();
-    let frame_size = heap.get(callee).stack_size();
+    let frame_size = vm.heap.get(callee).stack_size();
 
     let sp: Sp = maybe_grow_stack(vm, stack_base as usize, frame_size);
-    let ip: Ip = Function::code_raw(heap, callee);
+    let ip: Ip = Function::code_raw(&vm.heap, callee);
     vm.set_current_module_for(callee);
     vm.set_current_literals_for(callee);
     vm.push_frame(CallFrame::script(callee, stack_base, return_addr));
@@ -2159,15 +2121,15 @@ unsafe fn prepare_call(callee: Id<Function>, ret: Reg, vm: Vm, return_addr: u32)
 unsafe fn prepare_closure_call(
     callee: Id<Closure>,
     ret: Reg,
-    vm: Vm,
+    vm: &mut VmState,
     return_addr: u32,
 ) -> (Sp, Ip) {
     let stack_base = vm.current_frame().stack_base + (ret.get() as u32);
-    let func_id = (*vm.heap()).get(callee).func;
-    let frame_size = (*vm.heap()).get(func_id).stack_size();
+    let func_id = vm.heap.get(callee).func;
+    let frame_size = vm.heap.get(func_id).stack_size();
 
     let sp: Sp = maybe_grow_stack(vm, stack_base as usize, frame_size);
-    let ip: Ip = Function::code_raw(&*vm.heap(), func_id);
+    let ip: Ip = Function::code_raw(&vm.heap, func_id);
     vm.set_current_upvalues_for(callee);
     vm.set_current_module_for(func_id);
     vm.set_current_literals_for(func_id);
@@ -2182,7 +2144,7 @@ unsafe fn prepare_closure_call(
 // DO NOT INLINE THIS FUNCTION
 #[inline(never)]
 unsafe fn do_host_call(
-    vm: Vm,
+    vm: &mut VmState,
     callee: Id<HostFunction>,
     ret: Reg,
     nargs: u8,
@@ -2190,15 +2152,14 @@ unsafe fn do_host_call(
 ) -> Result<(Sp, Ip), ()> {
     let stack_base = vm.current_frame().stack_base + (ret.get() as u32);
     // NOTE: we don't need extra stack space for this call
-    debug_assert!(vm.has_enough_stack_space(
-        stack_base as usize,
-        1 + (*vm.heap()).get(callee).arity as usize
-    ));
+    debug_assert!(
+        vm.has_enough_stack_space(stack_base as usize, 1 + vm.heap.get(callee).arity as usize)
+    );
     vm.push_frame(CallFrame::host(callee, stack_base, return_addr));
 
     let result = {
-        let callback = Rc::clone(&(*vm.heap()).get(callee).f);
-        let mut guard = HandleScopeGuard::enter(&mut *vm.0.as_ptr());
+        let callback = Rc::clone(&vm.heap.get(callee).f);
+        let mut guard = HandleScopeGuard::enter(vm);
         let mut context = guard.context(stack_base as usize, nargs);
         callback(&mut context)
     };
@@ -2216,7 +2177,7 @@ unsafe fn do_host_call(
             *sp.at(ret) = value;
 
             // we should be returning to _something_:
-            debug_assert!(!(*vm.0.as_ptr()).frames.is_empty());
+            debug_assert!(!vm.frames.is_empty());
             // that something should be a script function:
             debug_assert!(vm.current_frame().callee.is_script());
 
@@ -2237,13 +2198,13 @@ unsafe fn do_host_call(
 }
 
 #[cold]
-unsafe fn host_error(vm: Vm, ip: Ip) -> Control {
+unsafe fn host_error(vm: &mut VmState, ip: Ip) -> Control {
     vm_exit!(vm, ip, Host)
 }
 
 /// If the stack does not have enough space, grow it.
 #[inline(always)]
-unsafe fn maybe_grow_stack(vm: Vm, stack_base: usize, frame_size: usize) -> Sp {
+unsafe fn maybe_grow_stack(vm: &mut VmState, stack_base: usize, frame_size: usize) -> Sp {
     // TODO(?): always grow a fixed 255
     if !vm.has_enough_stack_space(stack_base, frame_size) {
         grow_stack(vm, stack_base, frame_size);
@@ -2253,13 +2214,13 @@ unsafe fn maybe_grow_stack(vm: Vm, stack_base: usize, frame_size: usize) -> Sp {
 }
 
 #[cold]
-unsafe fn grow_stack(vm: Vm, stack_base: usize, frame_size: usize) {
+fn grow_stack(vm: &mut VmState, stack_base: usize, frame_size: usize) {
     // NOTE: We allocate more than we need here, capacity doubles each time anyway.
     vm.grow_stack(stack_base, frame_size);
 }
 
 #[inline(always)]
-unsafe fn return_from_call(vm: Vm) -> Option<(Sp, Ip)> {
+unsafe fn return_from_call(vm: &mut VmState) -> Option<(Sp, Ip)> {
     // Only called from `ret`, meaning we are guaranteed to have
     // at least the one call frame which is currently being executed.
 
@@ -2267,7 +2228,7 @@ unsafe fn return_from_call(vm: Vm) -> Option<(Sp, Ip)> {
     let returning_to = vm.current_frame();
 
     let callee = returning_to.callee;
-    let Some(func_id) = callee.into_script_func(&*vm.heap()) else {
+    let Some(func_id) = callee.into_script_func(&vm.heap) else {
         // Yield to host
         return None;
     };
@@ -2276,7 +2237,7 @@ unsafe fn return_from_call(vm: Vm) -> Option<(Sp, Ip)> {
     let return_addr = returning_from.return_addr as usize;
 
     let sp: Sp = vm.stack_at(stack_base);
-    let ip: Ip = Function::code_raw(&*vm.heap(), func_id).offset(return_addr as isize);
+    let ip: Ip = Function::code_raw(&vm.heap, func_id).offset(return_addr as isize);
     vm.set_current_module_for(func_id);
     vm.set_current_literals_for(func_id);
     if let Some(closure_id) = callee.into_closure() {
@@ -2422,8 +2383,7 @@ impl Hebi {
     }
 
     pub fn gc(&mut self) {
-        let vm = Vm(NonNull::from_mut(&mut self.inner));
-        unsafe { vm.full_gc() };
+        unsafe { self.inner.full_gc() };
     }
 }
 
@@ -2460,39 +2420,33 @@ impl Hebi {
             "ModuleProto root belongs to a different Hebi VM"
         );
 
-        let vm = Vm(NonNull::from_mut(&mut self.inner));
+        let vm = &mut *self.inner;
+        let entrypoint = vm.entrypoint;
+        vm.push_frame(CallFrame::host(entrypoint, 0, 0));
 
-        unsafe {
-            vm.push_frame(CallFrame::host(vm.entrypoint(), 0, 0));
-        }
-
-        let main = self.inner.heap.get(module.id()).main();
+        let main = vm.heap.get(module.id()).main();
         let value = unsafe {
-            let (sp, ip) = prepare_call(main, Reg::new_unchecked(0), vm, 0);
+            let (_sp, ip) = prepare_call(main, Reg::new_unchecked(0), vm, 0);
             dispatch_loop(vm, ip, 0)
         };
 
         let result = match value {
-            Ok(raw) => Ok(self.inner.heap.root_value(raw)),
-            Err(err) => unsafe {
-                let err = vm.take_error(err);
+            Ok(raw) => Ok(vm.heap.root_value(raw)),
+            Err(err) => {
+                let err = unsafe { vm.take_error(err) };
                 vm.unwind();
                 Err(err)
-            },
+            }
         };
 
-        unsafe {
-            debug_assert!(
-                (*vm.0.as_ptr()).frames.len() == 1,
-                "len: {}",
-                (*vm.0.as_ptr()).frames.len(),
-            );
-            debug_assert!((*vm.0.as_ptr()).frames.last().is_some_and(|frame| {
-                frame.callee.into_host() == Some((*vm.0.as_ptr()).entrypoint)
-            }));
+        debug_assert!(vm.frames.len() == 1, "len: {}", vm.frames.len());
+        debug_assert!(
+            vm.frames
+                .last()
+                .is_some_and(|frame| frame.callee.into_host() == Some(entrypoint))
+        );
 
-            vm.pop_frame_unchecked();
-        }
+        let _ = vm.frames.pop();
 
         result
     }
@@ -2504,7 +2458,7 @@ impl Hebi {
 }
 
 #[inline]
-unsafe fn dispatch_loop(vm: Vm, ip: Ip, stack_base: usize) -> Result<ValueRaw, VmError> {
+unsafe fn dispatch_loop(vm: &mut VmState, ip: Ip, stack_base: usize) -> Result<ValueRaw, VmError> {
     // In debug mode and Wasm, fall back to loop+match.
     //
     // Each instruction will return `Control::Continue`
@@ -2542,7 +2496,8 @@ unsafe fn dispatch_loop(vm: Vm, ip: Ip, stack_base: usize) -> Result<ValueRaw, V
 
     #[cfg(not(any(debug_assertions, target_arch = "wasm32")))]
     {
-        let ctrl = dispatch_current(vm, ip, vm.stack_at(stack_base));
+        let sp = vm.stack_at(stack_base);
+        let ctrl = dispatch_current(vm, ip, sp);
 
         if ctrl.is_error() {
             let err = ctrl.error_code();

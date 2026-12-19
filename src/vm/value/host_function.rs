@@ -1,8 +1,8 @@
-use std::{marker::PhantomData, ptr::NonNull, rc::Rc};
+use std::{marker::PhantomData, rc::Rc};
 
 use crate::{
     Error,
-    codegen::opcodes::{Reg, Vm},
+    codegen::opcodes::{Ip, Reg},
     error::{Result, error, error_span},
     module::{Value, native::TryIntoHebiArgs},
     span::Span,
@@ -124,173 +124,124 @@ impl<'a> Context<'a> {
         callee: Value<'_>,
         args: Args,
     ) -> Result<Value<'a>> {
-        let vm = Vm(NonNull::from_mut(self.vm));
+        // 1. allocate stack space for ret and args
+        // new call frame will be above the current one, without overlap unlike script->script calls
+        let current_callee = self.callee_id();
 
+        // the slot after args:
+        //   [prev_frame.ret, a0, a1, .., aN, new_frame.ret]
+        //                                    ^^^^^^^^^^^^^
+        let ret_reg = unsafe { Reg::new_unchecked(self.vm.heap.get(current_callee).arity + 1) };
+        let nargs = Args::LEN;
+
+        // 2. do a generic call
+        match callee.raw() {
+            ValueRaw::Function(func_id) => {
+                check_arity(self.vm.heap.get(func_id).nparams, nargs)?;
+                let (_sp, ip) = unsafe { prepare_call(func_id, ret_reg, self.vm, 0) };
+                self.finish_script_call(current_callee, ip, nargs, args)
+            }
+            ValueRaw::Closure(closure_id) => {
+                let func_id = self.vm.heap.get(closure_id).func;
+                check_arity(self.vm.heap.get(func_id).nparams, nargs)?;
+                let (_sp, ip) = unsafe { prepare_closure_call(closure_id, ret_reg, self.vm, 0) };
+                self.finish_script_call(current_callee, ip, nargs, args)
+            }
+            ValueRaw::HostFunction(host_id) => {
+                check_arity(self.vm.heap.get(host_id).arity, nargs)?;
+                self.finish_host_call(current_callee, host_id, ret_reg, nargs, args)
+            }
+            _ => error("this value cannot be called").into(),
+        }
+    }
+
+    fn finish_script_call<Args: TryIntoHebiArgs>(
+        &mut self,
+        current_callee: Id<HostFunction>,
+        ip: Ip,
+        nargs: u8,
+        args: Args,
+    ) -> Result<Value<'a>> {
+        let stack_base = self
+            .vm
+            .frames
+            .last()
+            .expect("script call frame was just pushed")
+            .stack_base as usize;
+
+        {
+            let mut call_cx = Context::new(self.vm, stack_base, nargs);
+            if let Err(err) = args.try_into_hebi_args(&mut call_cx) {
+                self.vm.unwind();
+                debug_assert_eq!(self.callee_id(), current_callee);
+                return Err(err);
+            }
+        }
+
+        match unsafe { dispatch_loop(self.vm, ip, stack_base) } {
+            Ok(value) => {
+                debug_assert_eq!(self.callee_id(), current_callee);
+                Ok(self.root_local(value))
+            }
+            Err(err) => {
+                let err = unsafe { self.vm.take_error(err) };
+                self.vm.unwind();
+                debug_assert_eq!(self.callee_id(), current_callee);
+                Err(err)
+            }
+        }
+    }
+
+    fn finish_host_call<Args: TryIntoHebiArgs>(
+        &mut self,
+        current_callee: Id<HostFunction>,
+        host_id: Id<HostFunction>,
+        ret_reg: Reg,
+        nargs: u8,
+        args: Args,
+    ) -> Result<Value<'a>> {
+        let stack_base = self
+            .vm
+            .frames
+            .last()
+            .expect("host call always has a host frame")
+            .stack_base
+            + ret_reg.get() as u32;
         unsafe {
-            // 1. allocate stack space for ret and args
-            // new call frame will be above the current one, without overlap unlike script->script calls
-            let current_callee = vm
-                .current_frame()
-                .callee
-                .into_host()
-                .expect("host call always has a host frame");
+            maybe_grow_stack(self.vm, stack_base as usize, 1 + nargs as usize);
+        }
+        debug_assert!(
+            self.vm
+                .has_enough_stack_space(stack_base as usize, 1 + nargs as usize)
+        );
+        self.vm.push_frame(CallFrame::host(host_id, stack_base, 0));
 
-            // the slot after args:
-            //   [prev_frame.ret, a0, a1, .., aN, new_frame.ret]
-            //                                    ^^^^^^^^^^^^^
-            let ret_reg = Reg::new_unchecked((*vm.heap()).get(current_callee).arity + 1);
-            let nargs = Args::LEN;
+        let result = {
+            let callback = Rc::clone(&self.vm.heap.get(host_id).f);
+            let mut guard = HandleScopeGuard::enter(self.vm);
+            let mut call_cx = guard.context(stack_base as usize, nargs);
+            if let Err(err) = args.try_into_hebi_args(&mut call_cx) {
+                drop(guard);
+                let _ = self.vm.frames.pop();
+                debug_assert_eq!(self.callee_id(), current_callee);
+                return Err(err);
+            }
+            callback(&mut call_cx)
+        };
 
-            // 2. do a generic call
-            match callee.raw() {
-                ValueRaw::Function(func_id) => {
-                    let expected = (*vm.heap()).get(func_id).nparams;
-                    if expected != nargs {
-                        return error(format!(
-                            "invalid number of args, expected {expected} but got {nargs}"
-                        ))
-                        .into();
-                    }
-
-                    let (sp, ip) = prepare_call(func_id, ret_reg, vm, 0);
-                    let stack_base = sp.ret().offset_from_unsigned(vm.stack_at(0).ret());
-
-                    {
-                        let mut call_cx = Context::new(&mut *vm.0.as_ptr(), stack_base, nargs);
-                        args.try_into_hebi_args(&mut call_cx)?;
-                    }
-
-                    match dispatch_loop(vm, ip, stack_base) {
-                        Ok(value) => {
-                            debug_assert!(
-                                vm.current_frame()
-                                    .callee
-                                    .into_host()
-                                    .is_some_and(|id| id == current_callee)
-                            );
-                            Ok(self.root_local(value))
-                        }
-                        Err(err) => {
-                            let err = vm.take_error(err);
-                            vm.unwind();
-                            debug_assert!(
-                                vm.current_frame()
-                                    .callee
-                                    .into_host()
-                                    .is_some_and(|id| id == current_callee)
-                            );
-                            Err(err)
-                        }
-                    }
-                }
-                ValueRaw::Closure(closure_id) => {
-                    let func_id = (*vm.heap()).get(closure_id).func;
-                    let expected = (*vm.heap()).get(func_id).nparams;
-                    if expected != nargs {
-                        return error(format!(
-                            "invalid number of args, expected {expected} but got {nargs}"
-                        ))
-                        .into();
-                    }
-
-                    let (sp, ip) = prepare_closure_call(closure_id, ret_reg, vm, 0);
-                    let stack_base = sp.ret().offset_from_unsigned(vm.stack_at(0).ret());
-
-                    {
-                        let mut call_cx = Context::new(&mut *vm.0.as_ptr(), stack_base, nargs);
-                        args.try_into_hebi_args(&mut call_cx)?;
-                    }
-
-                    match dispatch_loop(vm, ip, stack_base) {
-                        Ok(value) => {
-                            debug_assert!(
-                                vm.current_frame()
-                                    .callee
-                                    .into_host()
-                                    .is_some_and(|id| id == current_callee)
-                            );
-                            Ok(self.root_local(value))
-                        }
-                        Err(err) => {
-                            let err = vm.take_error(err);
-                            vm.unwind();
-                            debug_assert!(
-                                vm.current_frame()
-                                    .callee
-                                    .into_host()
-                                    .is_some_and(|id| id == current_callee)
-                            );
-                            Err(err)
-                        }
-                    }
-                }
-                ValueRaw::HostFunction(host_id) => {
-                    let expected = (*vm.heap()).get(host_id).arity;
-                    if expected != nargs {
-                        return error(format!(
-                            "invalid number of args, expected {expected} but got {nargs}"
-                        ))
-                        .into();
-                    }
-
-                    maybe_grow_stack(
-                        vm,
-                        vm.current_frame().stack_base as usize + ret_reg.zx(),
-                        1 + nargs as usize,
-                    );
-
-                    let stack_base = vm.current_frame().stack_base + (ret_reg.get() as u32);
-                    let return_addr = 0;
-                    debug_assert!(
-                        vm.has_enough_stack_space(stack_base as usize, 1 + expected as usize)
-                    );
-                    vm.push_frame(CallFrame::host(host_id, stack_base, return_addr));
-
-                    let result = {
-                        let callback = Rc::clone(&(*vm.heap()).get(host_id).f);
-                        let mut guard = HandleScopeGuard::enter(&mut *vm.0.as_ptr());
-                        let mut call_cx = guard.context(stack_base as usize, nargs);
-                        args.try_into_hebi_args(&mut call_cx)?;
-                        callback(&mut call_cx)
-                    };
-
-                    match result {
-                        Ok(value) => {
-                            debug_assert!(
-                                vm.current_frame()
-                                    .callee
-                                    .into_host()
-                                    .is_some_and(|id| id == host_id)
-                            );
-                            vm.pop_frame_unchecked();
-                            debug_assert!(
-                                vm.current_frame()
-                                    .callee
-                                    .into_host()
-                                    .is_some_and(|id| id == current_callee)
-                            );
-                            Ok(self.root_local(value))
-                        }
-                        Err(()) => {
-                            vm.unwind();
-                            debug_assert!(
-                                vm.current_frame()
-                                    .callee
-                                    .into_host()
-                                    .is_some_and(|id| id == host_id)
-                            );
-                            vm.pop_frame_unchecked();
-                            debug_assert!(
-                                vm.current_frame()
-                                    .callee
-                                    .into_host()
-                                    .is_some_and(|id| id == current_callee)
-                            );
-                            Err(vm.take_error(VmError::Host))
-                        }
-                    }
-                }
-                _ => error("this value cannot be called").into(),
+        match result {
+            Ok(value) => {
+                debug_assert_eq!(self.callee_id(), host_id);
+                let _ = self.vm.frames.pop();
+                debug_assert_eq!(self.callee_id(), current_callee);
+                Ok(self.root_local(value))
+            }
+            Err(()) => {
+                self.vm.unwind();
+                debug_assert_eq!(self.callee_id(), host_id);
+                let _ = self.vm.frames.pop();
+                debug_assert_eq!(self.callee_id(), current_callee);
+                Err(unsafe { self.vm.take_error(VmError::Host) })
             }
         }
     }
@@ -315,6 +266,17 @@ impl<'a> Context<'a> {
     pub fn __write_error(&mut self, error: Error) {
         self.vm.error = Some(error);
     }
+}
+
+#[inline]
+fn check_arity(expected: u8, got: u8) -> Result<()> {
+    if expected != got {
+        return error(format!(
+            "invalid number of args, expected {expected} but got {got}"
+        ))
+        .into();
+    }
+    Ok(())
 }
 
 impl std::ops::Deref for Context<'_> {
