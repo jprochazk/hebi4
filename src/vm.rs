@@ -1,11 +1,9 @@
 pub mod gc;
 
-mod array;
 pub mod value;
 
 use std::{marker::PhantomData, ptr::NonNull, rc::Rc};
 
-use array::{DynArray, DynStack};
 use gc::{Heap, Id, Root, ValueRoot};
 use value::{List, ModuleProto, Str, Table};
 
@@ -16,14 +14,11 @@ use crate::{
     module::{self, ImportBinding},
     span::Span,
     value::module::ImportBindings,
-    vm::{
-        array::DynStackIterRaw,
-        value::{
-            Closure, Function, ValueRaw,
-            closure::{ClosureProto, UpvalueDescriptor},
-            host_function::{HandleScopeGuard, HostFunction},
-            module::{ImportProto, ModuleRegistry},
-        },
+    vm::value::{
+        Closure, Function, ValueRaw,
+        closure::{ClosureProto, UpvalueDescriptor},
+        host_function::{HandleScopeGuard, HostFunction},
+        module::{ImportProto, ModuleRegistry},
     },
 };
 
@@ -257,31 +252,12 @@ impl CallFrame {
     }
 }
 
-#[derive(Clone, Copy)]
-struct CallFramePtr(*mut CallFrame);
-
-impl CallFramePtr {
-    #[inline]
-    unsafe fn callee(self) -> Callee {
-        (*self.0).callee
-    }
-
-    #[inline]
-    unsafe fn stack_base(self) -> u32 {
-        (*self.0).stack_base
-    }
-
-    #[inline]
-    unsafe fn return_addr(self) -> u32 {
-        (*self.0).return_addr
-    }
-}
-
 impl Vm {
     #[inline]
-    unsafe fn current_frame(self) -> CallFramePtr {
-        let frames = &mut (*self.0.as_ptr()).frames;
-        CallFramePtr(frames.top_unchecked())
+    unsafe fn current_frame(self) -> CallFrame {
+        let frames = &(*self.0.as_ptr()).frames;
+        debug_assert!(!frames.is_empty());
+        *frames.last().unwrap_unchecked()
     }
 
     #[cfg_attr(debug_assertions, track_caller)]
@@ -295,26 +271,32 @@ impl Vm {
     #[inline]
     unsafe fn pop_frame_unchecked(self) -> CallFrame {
         let frames = &mut (*self.0.as_ptr()).frames;
-        frames.pop_unchecked()
+        debug_assert!(!frames.is_empty());
+        frames.pop().unwrap_unchecked()
     }
 
     #[inline]
     unsafe fn has_enough_stack_space(self, stack_base: usize, frame_size: usize) -> bool {
-        let stack = &mut (*self.0.as_ptr()).stack;
-        let remaining = stack.remaining(stack_base);
-        remaining >= (frame_size as isize)
+        let stack = &(*self.0.as_ptr()).stack;
+        stack.len().saturating_sub(stack_base) >= frame_size
     }
 
     #[inline]
     unsafe fn stack_at(self, stack_base: usize) -> Sp {
         let stack = &mut (*self.0.as_ptr()).stack;
-        Sp(NonNull::new_unchecked(stack.offset(stack_base)))
+        debug_assert!(stack_base < stack.len());
+        Sp(NonNull::new_unchecked(stack.as_mut_ptr().add(stack_base)))
     }
 
     #[inline]
-    unsafe fn grow_stack(self, additional: usize) {
+    unsafe fn grow_stack(self, stack_base: usize, frame_size: usize) {
         let stack = &mut (*self.0.as_ptr()).stack;
-        stack.grow(additional)
+        let needed = stack_base + frame_size;
+        let new_len = needed
+            .next_power_of_two()
+            .max(stack.len().saturating_mul(2));
+        // NOTE: Every slot in `stack` must remain initialized so the GC can trace it.
+        stack.resize(new_len, ValueRaw::Nil);
     }
 
     #[inline]
@@ -363,7 +345,7 @@ impl Vm {
                 == Function::literals_raw(
                     &*self.heap(),
                     self.current_frame()
-                        .callee()
+                        .callee
                         .into_script_func(&*self.heap())
                         .unwrap_unchecked(),
                 )
@@ -406,52 +388,16 @@ impl Vm {
         }
     }
 
-    #[inline]
-    unsafe fn call_frames(self) -> DynStackIterRaw<CallFrame> {
-        DynStack::iter_raw(&raw const (*self.0.as_ptr()).frames)
-    }
-
     // TODO: nicer error with stack trace
     #[inline]
     unsafe fn unwind(mut self) {
-        // #[cfg(debug_assertions)]
-        // if option_env!("PRINT_STACK_TRACE").is_some() {
-        //     eprintln!("===== begin trace ======");
-        //     for frame in self.call_frames().rev() {
-        //         let frame = CallFramePtr(frame);
-        //         let stack_size = frame.stack_size();
-        //         let stack_base = frame.stack_base();
-
-        //         let stack = self.stack_at(stack_base as usize);
-        //         eprintln!(
-        //             "[{name} ({kind})] stack: ",
-        //             name = frame.name().as_ref().as_str(),
-        //             kind = if frame.callee().is_host() {
-        //                 "host"
-        //             } else {
-        //                 "script"
-        //             }
-        //         );
-        //         for i in (0..stack_size).rev() {
-        //             let r = unsafe { Reg::new_unchecked(i) };
-        //             eprintln!(
-        //                 "{r} ({}) {:?}",
-        //                 stack_base + r.zx() as u32,
-        //                 (*stack.at(r)).as_ref()
-        //             );
-        //         }
-        //         eprintln!();
-        //     }
-        //     eprintln!("=====  end trace =====");
-        // }
-
         // The VM may have multiple host frames interleaved with
         // script frames. Only unwind script frames, and let the
         // host handle the error and pop its own frame.
-        let mut new_len = self.0.as_ref().frames.len();
-        for frame in self.call_frames().rev() {
-            let frame = CallFramePtr(frame);
-            if frame.callee().is_host() {
+        let frames = &mut self.0.as_mut().frames;
+        let mut new_len = frames.len();
+        for frame in frames.iter().rev() {
+            if frame.callee.is_host() {
                 break;
             }
             new_len -= 1;
@@ -459,23 +405,17 @@ impl Vm {
 
         // At least the VM start frame should remain.
         debug_assert!(new_len > 0);
-        self.0.as_mut().frames.set_length(new_len);
+        frames.truncate(new_len);
     }
 
     #[inline]
     unsafe fn get_span(self, ip: Ip) -> Option<Span> {
         let heap = &*self.heap();
-        let callee = {
-            let mut first_non_host_callee = None;
-            for frame in self.call_frames().rev() {
-                let frame = CallFramePtr(frame);
-                if let Some(callee) = frame.callee().into_script_func(heap) {
-                    first_non_host_callee = Some(callee);
-                    break;
-                }
-            }
-            first_non_host_callee?
-        };
+        let callee = (*self.0.as_ptr())
+            .frames
+            .iter()
+            .rev()
+            .find_map(|frame| frame.callee.into_script_func(heap))?;
 
         let pc = ip.offset_from_unsigned(Function::code_raw(heap, callee));
         match heap.get(callee).dbg() {
@@ -546,13 +486,14 @@ impl Vm {
         }
 
         let state = &mut *self.0.as_ptr();
-        let stack_len = state.frames.top().map_or(0, |frame| {
-            let frame = *frame;
+        let stack_len = state.frames.last().map_or(0, |frame| {
             frame.stack_base as usize + frame.callee.stack_size(&state.heap) as usize
         });
 
         let frames = &state.frames;
-        let stack = &state.stack;
+        // raw pointer so we don't clobber any outer `Sp`
+        let stack_ptr = state.stack.as_mut_ptr();
+        let stack_total_len = state.stack.len();
         let registry = &state.registry;
         let core = &state.core;
         let entrypoint = state.entrypoint;
@@ -569,9 +510,8 @@ impl Vm {
             }
 
             // value stack (registers)
-            let sp = stack.offset(0);
             for index in 0..stack_len {
-                queue.mark_value(sp.add(index).read());
+                queue.mark_value(stack_ptr.add(index).read());
             }
 
             queue.mark_id(entrypoint);
@@ -587,7 +527,9 @@ impl Vm {
         });
 
         if stack_len > 0 {
-            state.stack.drain_to_end(stack_len);
+            for index in stack_len..stack_total_len {
+                stack_ptr.add(index).write(ValueRaw::Nil);
+            }
         }
     }
 }
@@ -1966,7 +1908,7 @@ unsafe fn fastcall(vm: Vm, ip: Ip, args: Fastcall, sp: Sp) -> Control {
     let heap = &*vm.heap();
     let current_function = vm
         .current_frame()
-        .callee()
+        .callee
         .into_script_func(heap)
         .unwrap_unchecked();
     let current_function_start = Function::code_raw(heap, current_function);
@@ -1990,7 +1932,7 @@ unsafe fn hostcall(vm: Vm, ip: Ip, args: Hostcall, sp: Sp) -> Control {
     // to have a script callee.
     let current_function = vm
         .current_frame()
-        .callee()
+        .callee
         .into_script_func(heap)
         .unwrap_unchecked();
     let current_function_start = Function::code_raw(heap, current_function);
@@ -2139,7 +2081,7 @@ unsafe fn do_generic_call(
     let heap = &*vm.heap();
     let current_function = vm
         .current_frame()
-        .callee()
+        .callee
         .into_script_func(heap)
         .unwrap_unchecked();
     let current_function_start = Function::code_raw(heap, current_function);
@@ -2199,7 +2141,7 @@ unsafe fn do_generic_call(
 #[inline(always)]
 unsafe fn prepare_call(callee: Id<Function>, ret: Reg, vm: Vm, return_addr: u32) -> (Sp, Ip) {
     // See doc comment.
-    let stack_base = vm.current_frame().stack_base() + (ret.get() as u32);
+    let stack_base = vm.current_frame().stack_base + (ret.get() as u32);
     let heap = &*vm.heap();
     let frame_size = heap.get(callee).stack_size();
 
@@ -2220,7 +2162,7 @@ unsafe fn prepare_closure_call(
     vm: Vm,
     return_addr: u32,
 ) -> (Sp, Ip) {
-    let stack_base = vm.current_frame().stack_base() + (ret.get() as u32);
+    let stack_base = vm.current_frame().stack_base + (ret.get() as u32);
     let func_id = (*vm.heap()).get(callee).func;
     let frame_size = (*vm.heap()).get(func_id).stack_size();
 
@@ -2246,7 +2188,7 @@ unsafe fn do_host_call(
     nargs: u8,
     return_addr: u32,
 ) -> Result<(Sp, Ip), ()> {
-    let stack_base = vm.current_frame().stack_base() + (ret.get() as u32);
+    let stack_base = vm.current_frame().stack_base + (ret.get() as u32);
     // NOTE: we don't need extra stack space for this call
     debug_assert!(vm.has_enough_stack_space(
         stack_base as usize,
@@ -2265,7 +2207,7 @@ unsafe fn do_host_call(
         Ok(value) => {
             debug_assert!(
                 vm.current_frame()
-                    .callee()
+                    .callee
                     .into_host()
                     .is_some_and(|id| id == callee)
             );
@@ -2276,14 +2218,14 @@ unsafe fn do_host_call(
             // we should be returning to _something_:
             debug_assert!(!(*vm.0.as_ptr()).frames.is_empty());
             // that something should be a script function:
-            debug_assert!(vm.current_frame().callee().is_script());
+            debug_assert!(vm.current_frame().callee.is_script());
 
             Ok((sp, ip))
         }
         Err(()) => {
             debug_assert!(
                 vm.current_frame()
-                    .callee()
+                    .callee
                     .into_host()
                     .is_some_and(|id| id == callee)
             );
@@ -2304,16 +2246,16 @@ unsafe fn host_error(vm: Vm, ip: Ip) -> Control {
 unsafe fn maybe_grow_stack(vm: Vm, stack_base: usize, frame_size: usize) -> Sp {
     // TODO(?): always grow a fixed 255
     if !vm.has_enough_stack_space(stack_base, frame_size) {
-        grow_stack(vm, frame_size);
+        grow_stack(vm, stack_base, frame_size);
     }
 
     vm.stack_at(stack_base)
 }
 
 #[cold]
-unsafe fn grow_stack(vm: Vm, frame_size: usize) {
+unsafe fn grow_stack(vm: Vm, stack_base: usize, frame_size: usize) {
     // NOTE: We allocate more than we need here, capacity doubles each time anyway.
-    vm.grow_stack(frame_size);
+    vm.grow_stack(stack_base, frame_size);
 }
 
 #[inline(always)]
@@ -2324,13 +2266,13 @@ unsafe fn return_from_call(vm: Vm) -> Option<(Sp, Ip)> {
     let returning_from = vm.pop_frame_unchecked();
     let returning_to = vm.current_frame();
 
-    let callee = returning_to.callee();
+    let callee = returning_to.callee;
     let Some(func_id) = callee.into_script_func(&*vm.heap()) else {
         // Yield to host
         return None;
     };
 
-    let stack_base = returning_to.stack_base() as usize;
+    let stack_base = returning_to.stack_base as usize;
     let return_addr = returning_from.return_addr as usize;
 
     let sp: Sp = vm.stack_at(stack_base);
@@ -2392,10 +2334,10 @@ pub(crate) struct VmState {
     stdio: Stdio,
 
     /// VM "registers"
-    stack: DynArray<ValueRaw>,
+    stack: Vec<ValueRaw>,
 
     /// Invariant: Should never be empty.
-    frames: DynStack<CallFrame>,
+    frames: Vec<CallFrame>,
 
     /// When executing a function, we store the module it belongs to here,
     /// so that we can `fastcall` other functions from the same module.
@@ -2448,8 +2390,8 @@ impl Hebi {
                 registry: ModuleRegistry::new(),
                 core,
                 stdio: Stdio::default(),
-                stack: DynArray::new(INITIAL_STACK_SIZE),
-                frames: DynStack::new(STACK_DEPTH),
+                stack: vec![ValueRaw::Nil; INITIAL_STACK_SIZE],
+                frames: Vec::with_capacity(STACK_DEPTH),
 
                 current_module: None,
                 current_upvalues: None,
@@ -2545,8 +2487,8 @@ impl Hebi {
                 "len: {}",
                 (*vm.0.as_ptr()).frames.len(),
             );
-            debug_assert!((*vm.0.as_ptr()).frames.top().is_some_and(|frame| {
-                (*frame).callee.into_host() == Some((*vm.0.as_ptr()).entrypoint)
+            debug_assert!((*vm.0.as_ptr()).frames.last().is_some_and(|frame| {
+                frame.callee.into_host() == Some((*vm.0.as_ptr()).entrypoint)
             }));
 
             vm.pop_frame_unchecked();

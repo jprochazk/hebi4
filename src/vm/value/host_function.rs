@@ -67,9 +67,7 @@ impl<'a> Context<'a> {
 
         let mut args = [const { ValueRaw::Nil }; N];
         for (index, slot) in args.iter_mut().enumerate() {
-            unsafe {
-                *slot = self.vm.stack.offset(self.stack_base + 1 + index).read();
-            }
+            *slot = self.vm.stack[self.stack_base + 1 + index];
         }
         Ok(args)
     }
@@ -79,8 +77,7 @@ impl<'a> Context<'a> {
         let top = self
             .vm
             .frames
-            .iter()
-            .next_back()
+            .last()
             .expect("host call always has a host frame");
         top.callee
             .into_host()
@@ -89,9 +86,7 @@ impl<'a> Context<'a> {
 
     #[inline]
     pub(crate) fn set_arg(&mut self, index: u8, value: ValueRaw) {
-        unsafe {
-            *self.vm.stack.offset(self.stack_base + 1 + index as usize) = value;
-        }
+        self.vm.stack[self.stack_base + 1 + index as usize] = value;
     }
 
     /// Runs `body` inside a new handle scope.
@@ -136,7 +131,7 @@ impl<'a> Context<'a> {
             // new call frame will be above the current one, without overlap unlike script->script calls
             let current_callee = vm
                 .current_frame()
-                .callee()
+                .callee
                 .into_host()
                 .expect("host call always has a host frame");
 
@@ -169,7 +164,7 @@ impl<'a> Context<'a> {
                         Ok(value) => {
                             debug_assert!(
                                 vm.current_frame()
-                                    .callee()
+                                    .callee
                                     .into_host()
                                     .is_some_and(|id| id == current_callee)
                             );
@@ -180,7 +175,7 @@ impl<'a> Context<'a> {
                             vm.unwind();
                             debug_assert!(
                                 vm.current_frame()
-                                    .callee()
+                                    .callee
                                     .into_host()
                                     .is_some_and(|id| id == current_callee)
                             );
@@ -210,7 +205,7 @@ impl<'a> Context<'a> {
                         Ok(value) => {
                             debug_assert!(
                                 vm.current_frame()
-                                    .callee()
+                                    .callee
                                     .into_host()
                                     .is_some_and(|id| id == current_callee)
                             );
@@ -221,7 +216,7 @@ impl<'a> Context<'a> {
                             vm.unwind();
                             debug_assert!(
                                 vm.current_frame()
-                                    .callee()
+                                    .callee
                                     .into_host()
                                     .is_some_and(|id| id == current_callee)
                             );
@@ -240,11 +235,11 @@ impl<'a> Context<'a> {
 
                     maybe_grow_stack(
                         vm,
-                        vm.current_frame().stack_base() as usize + ret_reg.zx(),
+                        vm.current_frame().stack_base as usize + ret_reg.zx(),
                         1 + nargs as usize,
                     );
 
-                    let stack_base = vm.current_frame().stack_base() + (ret_reg.get() as u32);
+                    let stack_base = vm.current_frame().stack_base + (ret_reg.get() as u32);
                     let return_addr = 0;
                     debug_assert!(
                         vm.has_enough_stack_space(stack_base as usize, 1 + expected as usize)
@@ -263,14 +258,14 @@ impl<'a> Context<'a> {
                         Ok(value) => {
                             debug_assert!(
                                 vm.current_frame()
-                                    .callee()
+                                    .callee
                                     .into_host()
                                     .is_some_and(|id| id == host_id)
                             );
                             vm.pop_frame_unchecked();
                             debug_assert!(
                                 vm.current_frame()
-                                    .callee()
+                                    .callee
                                     .into_host()
                                     .is_some_and(|id| id == current_callee)
                             );
@@ -280,14 +275,14 @@ impl<'a> Context<'a> {
                             vm.unwind();
                             debug_assert!(
                                 vm.current_frame()
-                                    .callee()
+                                    .callee
                                     .into_host()
                                     .is_some_and(|id| id == host_id)
                             );
                             vm.pop_frame_unchecked();
                             debug_assert!(
                                 vm.current_frame()
-                                    .callee()
+                                    .callee
                                     .into_host()
                                     .is_some_and(|id| id == current_callee)
                             );
