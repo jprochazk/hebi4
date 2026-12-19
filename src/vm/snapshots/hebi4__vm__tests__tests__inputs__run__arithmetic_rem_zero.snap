@@ -1,0 +1,30 @@
+---
+source: src/vm/tests.rs
+expression: snapshot
+---
+SOURCE
+do {
+let a = 1
+let b = 0
+a % b
+}
+
+ERROR
+division by zero
+4 |  a % b
+  |  ^^^^^
+
+
+DISASM:
+
+.fn @main
+  params 0
+  stack 3
+  .locals
+    a = r1
+    b = r2
+  .code
+  0  lsmi r1, 1
+  1  lsmi r2, 0
+  2  rem r0, r1, r2
+  3  ret

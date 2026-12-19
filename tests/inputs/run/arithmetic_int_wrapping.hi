@@ -1,0 +1,55 @@
+let max = 9223372036854775807
+let min = -9223372036854775807 - 1
+let one = 1
+let neg_one = -1
+let two = 2
+
+let add_vv = max + one
+let add_vn = max + 1
+let add_nv = 1 + max
+
+let sub_vv = min - one
+let sub_vn = min - 1
+let sub_nv = (-9223372036854775807 - 1) - one
+
+let mul_vv = max * two
+let mul_vn = max * 2
+let mul_nv = 2 * max
+
+let neg_min = -min
+
+let div_vv = min / neg_one
+let div_vn = min / -1
+let div_nv = (-9223372036854775807 - 1) / neg_one
+
+let rem_vv = min % neg_one
+let rem_vn = min % -1
+let rem_nv = (-9223372036854775807 - 1) % neg_one
+
+let loop_vals = []
+for i in (max - 1)..=max {
+  append(loop_vals, i)
+  if i < 0 {
+    break
+  }
+}
+
+[
+  add_vv,
+  add_vn,
+  add_nv,
+  sub_vv,
+  sub_vn,
+  sub_nv,
+  mul_vv,
+  mul_vn,
+  mul_nv,
+  neg_min,
+  div_vv,
+  div_vn,
+  div_nv,
+  rem_vv,
+  rem_vn,
+  rem_nv,
+  loop_vals,
+]

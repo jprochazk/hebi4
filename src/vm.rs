@@ -1227,7 +1227,7 @@ unsafe fn forloop(vm: Vm, ip: Ip, args: Forloop, sp: Sp) -> Control {
 
     use ValueRaw::*;
     match *dst {
-        Int(v) => *dst = ValueRaw::Int(v + 1),
+        Int(v) => *dst = ValueRaw::Int(v.wrapping_add(1)),
         Float(v) => *dst = ValueRaw::Float(v + 1.0),
         _ => {
             vm_exit!(vm, ip, ArithTypeError);
@@ -1663,20 +1663,20 @@ unsafe fn isnev(vm: Vm, ip: Ip, args: Isnev, sp: Sp) -> Control {
 }
 
 macro_rules! try_arith_eval {
-    ($dst:ident, $lhs:ident, $rhs:ident, $vm:ident, $ip:ident, $op:tt) => {
+    ($dst:ident, $lhs:ident, $rhs:ident, $vm:ident, $ip:ident, $int_op:ident, $float_op:tt) => {
         use ValueRaw::*;
         match ($lhs, $rhs) {
             (Int(lhs), Int(rhs)) => {
-                *$dst = Int(lhs $op rhs);
+                *$dst = Int(lhs.$int_op(rhs));
             }
             (Float(lhs), Float(rhs)) => {
-                *$dst = Float(lhs $op rhs);
+                *$dst = Float(lhs $float_op rhs);
             }
             (Float(lhs), Int(rhs)) => {
-                *$dst = Float(lhs $op (rhs as f64));
+                *$dst = Float(lhs $float_op (rhs as f64));
             }
             (Int(lhs), Float(rhs)) => {
-                *$dst = Float((lhs as f64) $op rhs);
+                *$dst = Float((lhs as f64) $float_op rhs);
             }
             _ => {
                 vm_exit!($vm, $ip, ArithTypeError);
@@ -1691,7 +1691,7 @@ unsafe fn addvv(vm: Vm, ip: Ip, args: Addvv, sp: Sp) -> Control {
     let lhs = *sp.at(args.lhs());
     let rhs = *sp.at(args.rhs());
 
-    try_arith_eval!(dst, lhs, rhs, vm, ip, +);
+    try_arith_eval!(dst, lhs, rhs, vm, ip, wrapping_add, +);
 
     dispatch_next(vm, ip, sp)
 }
@@ -1702,7 +1702,7 @@ unsafe fn addvn(vm: Vm, ip: Ip, args: Addvn, sp: Sp) -> Control {
     let lhs = *sp.at(args.lhs());
     let rhs = vm.current_literals().int_or_float_unchecked(args.rhs());
 
-    try_arith_eval!(dst, lhs, rhs, vm, ip, +);
+    try_arith_eval!(dst, lhs, rhs, vm, ip, wrapping_add, +);
 
     dispatch_next(vm, ip, sp)
 }
@@ -1713,7 +1713,7 @@ unsafe fn addnv(vm: Vm, ip: Ip, args: Addnv, sp: Sp) -> Control {
     let lhs = vm.current_literals().int_or_float_unchecked(args.lhs());
     let rhs = *sp.at(args.rhs());
 
-    try_arith_eval!(dst, lhs, rhs, vm, ip, +);
+    try_arith_eval!(dst, lhs, rhs, vm, ip, wrapping_add, +);
 
     dispatch_next(vm, ip, sp)
 }
@@ -1724,7 +1724,7 @@ unsafe fn subvv(vm: Vm, ip: Ip, args: Subvv, sp: Sp) -> Control {
     let lhs = *sp.at(args.lhs());
     let rhs = *sp.at(args.rhs());
 
-    try_arith_eval!(dst, lhs, rhs, vm, ip, -);
+    try_arith_eval!(dst, lhs, rhs, vm, ip, wrapping_sub, -);
 
     dispatch_next(vm, ip, sp)
 }
@@ -1735,7 +1735,7 @@ unsafe fn subvn(vm: Vm, ip: Ip, args: Subvn, sp: Sp) -> Control {
     let lhs = *sp.at(args.lhs());
     let rhs = vm.current_literals().int_or_float_unchecked(args.rhs());
 
-    try_arith_eval!(dst, lhs, rhs, vm, ip, -);
+    try_arith_eval!(dst, lhs, rhs, vm, ip, wrapping_sub, -);
 
     dispatch_next(vm, ip, sp)
 }
@@ -1746,7 +1746,7 @@ unsafe fn subnv(vm: Vm, ip: Ip, args: Subnv, sp: Sp) -> Control {
     let lhs = vm.current_literals().int_or_float_unchecked(args.lhs());
     let rhs = *sp.at(args.rhs());
 
-    try_arith_eval!(dst, lhs, rhs, vm, ip, -);
+    try_arith_eval!(dst, lhs, rhs, vm, ip, wrapping_sub, -);
 
     dispatch_next(vm, ip, sp)
 }
@@ -1757,7 +1757,7 @@ unsafe fn mulvv(vm: Vm, ip: Ip, args: Mulvv, sp: Sp) -> Control {
     let lhs = *sp.at(args.lhs());
     let rhs = *sp.at(args.rhs());
 
-    try_arith_eval!(dst, lhs, rhs, vm, ip, *);
+    try_arith_eval!(dst, lhs, rhs, vm, ip, wrapping_mul, *);
 
     dispatch_next(vm, ip, sp)
 }
@@ -1768,7 +1768,7 @@ unsafe fn mulvn(vm: Vm, ip: Ip, args: Mulvn, sp: Sp) -> Control {
     let lhs = *sp.at(args.lhs());
     let rhs = vm.current_literals().int_or_float_unchecked(args.rhs());
 
-    try_arith_eval!(dst, lhs, rhs, vm, ip, *);
+    try_arith_eval!(dst, lhs, rhs, vm, ip, wrapping_mul, *);
 
     dispatch_next(vm, ip, sp)
 }
@@ -1779,7 +1779,7 @@ unsafe fn mulnv(vm: Vm, ip: Ip, args: Mulnv, sp: Sp) -> Control {
     let lhs = vm.current_literals().int_or_float_unchecked(args.lhs());
     let rhs = *sp.at(args.rhs());
 
-    try_arith_eval!(dst, lhs, rhs, vm, ip, *);
+    try_arith_eval!(dst, lhs, rhs, vm, ip, wrapping_mul, *);
 
     dispatch_next(vm, ip, sp)
 }
@@ -1788,12 +1788,12 @@ macro_rules! try_div_eval {
     ($dst:ident, $lhs:ident, $rhs:ident, $vm:ident, $ip:ident) => {
         use ValueRaw::*;
         match ($lhs, $rhs) {
-            (Int(lhs), Int(rhs)) => match lhs.checked_div(rhs) {
-                Some(v) => *$dst = Int(v),
-                None => {
+            (Int(lhs), Int(rhs)) => {
+                if rhs == 0 {
                     vm_exit!($vm, $ip, DivisionByZero)
                 }
-            },
+                *$dst = Int(lhs.wrapping_div(rhs));
+            }
 
             // float div by zero = inf
             (Float(lhs), Float(rhs)) => {
@@ -1849,12 +1849,12 @@ macro_rules! try_rem_eval {
     ($dst:ident, $lhs:ident, $rhs:ident, $vm:ident, $ip:ident) => {
         use ValueRaw::*;
         match ($lhs, $rhs) {
-            (Int(lhs), Int(rhs)) => match lhs.checked_rem(rhs) {
-                Some(v) => *$dst = Int(v),
-                None => {
+            (Int(lhs), Int(rhs)) => {
+                if rhs == 0 {
                     vm_exit!($vm, $ip, DivisionByZero)
                 }
-            },
+                *$dst = Int(lhs.wrapping_rem(rhs));
+            }
 
             // float div by zero = inf
             (Float(lhs), Float(rhs)) => {
@@ -1914,7 +1914,7 @@ unsafe fn unm(vm: Vm, ip: Ip, args: Unm, sp: Sp) -> Control {
     use ValueRaw::*;
     match rhs {
         Int(rhs) => {
-            *dst = Int(-rhs);
+            *dst = Int(rhs.wrapping_neg());
         }
         ValueRaw::Float(rhs) => {
             *dst = Float(-rhs);
