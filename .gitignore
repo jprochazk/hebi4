@@ -1,4 +1,5 @@
 /target
 .env
+.direnv
 .helix
 /book
