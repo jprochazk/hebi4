@@ -177,6 +177,7 @@ pub struct FuncDebugInfo {
     pub(crate) spans: Box<[Span]>,
     pub(crate) locals: Box<[Local]>,
     pub(crate) upvalues: Box<[Upvalue]>,
+    pub(crate) labels: Box<[u32]>,
 }
 
 #[derive(Clone, Copy)]

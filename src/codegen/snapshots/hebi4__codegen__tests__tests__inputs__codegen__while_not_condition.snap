@@ -19,9 +19,11 @@ OK
     done = r1
   .code
   0  lfalse r1
+  L0:
   1  isfalse r1
-  2  jmp 3   ; to 5
+  2  jmp L1
   3  ltrue r1
-  4  jmp -3   ; to 1
+  4  jmp L0
+  L1:
   5  lnil r0
   6  ret

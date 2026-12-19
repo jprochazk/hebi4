@@ -36,12 +36,14 @@ OK
    2  call r3, r2, 0   ; dyn
    3  call r4, r2, 0   ; dyn
    4  iseqi r3, 0
-   5  jmp 5   ; to 10
+   5  jmp L0
    6  iseqi r4, 1
-   7  jmp 3   ; to 10
+   7  jmp L0
    8  lstr r0, "ok"
-   9  jmp 2   ; to 11
+   9  jmp L1
+  L0:
   10  lstr r0, "err"
+  L1:
   11  ret
 
 .fn counter

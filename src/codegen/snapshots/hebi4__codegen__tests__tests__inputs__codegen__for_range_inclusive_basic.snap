@@ -19,8 +19,10 @@ OK
   .code
   0  lsmi r1, 0
   1  lsmi r2, 10
+  L0:
   2  isle r1, r2
-  3  jmp 2   ; to 5
-  4  forloop r1, -2   ; to 2
+  3  jmp L1
+  4  forloop r1, L0
+  L1:
   5  lnil r0
   6  ret

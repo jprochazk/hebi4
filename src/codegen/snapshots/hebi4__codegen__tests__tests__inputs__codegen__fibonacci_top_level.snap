@@ -28,12 +28,14 @@ OK
   .code
    0  lsmi r2, 2
    1  islt r1, r2
-   2  jmp 3   ; to 5
+   2  jmp L0
    3  mov r0, r1
-   4  jmp 6   ; to 10
+   4  jmp L1
+  L0:
    5  sub r3, r1, 1
    6  call r2, fn1   ; fn1=fib
    7  sub r4, r1, 2
    8  call r3, fn1   ; fn1=fib
    9  add r0, r2, r3
+  L1:
   10  ret

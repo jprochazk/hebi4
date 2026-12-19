@@ -394,6 +394,21 @@ struct FunctionDebug<'a> {
     spans: Vec<'a, Span>,
     locals: Vec<'a, Local>,
     upvalues: Vec<'a, module::Upvalue>,
+    labels: Vec<'a, u32>,
+}
+
+impl FunctionDebug<'_> {
+    fn finish(self) -> FuncDebugInfo {
+        let mut labels: std::vec::Vec<u32> = self.labels.into_iter().collect();
+        labels.sort_unstable();
+        labels.dedup();
+        FuncDebugInfo {
+            spans: self.spans.into_iter().collect(),
+            locals: self.locals.into_iter().collect(),
+            upvalues: self.upvalues.into_iter().collect(),
+            labels: labels.into_boxed_slice(),
+        }
+    }
 }
 
 struct RegAlloc {
@@ -930,6 +945,9 @@ impl<'a> ForwardLabel<'a> {
         }
 
         let pos = f.code.len();
+        if !self.patch_targets.is_empty() {
+            f.dbg.labels.push(pos as u32);
+        }
         let span = *f.dbg.spans.last().unwrap();
         for target in self.patch_targets {
             let offset = Imm24s::try_from((pos - target) as isize)
@@ -976,6 +994,7 @@ impl BasicForwardLabel {
         let Some(target) = self.patch_target else {
             return Ok(());
         };
+        f.dbg.labels.push(pos as u32);
 
         let offset = Imm24s::try_from((pos - target) as isize)
             .map_err(|_| error_span("jump offset out of bounds for i24", span))?;
@@ -1038,6 +1057,7 @@ impl<'a> FunctionState<'a> {
                 spans: vec![in buf],
                 locals: vec![in buf],
                 upvalues: vec![in buf],
+                labels: vec![in buf],
             },
         }
     }
@@ -1453,11 +1473,7 @@ fn emit_closure<'a>(
         f.ra.max_size,
         f.code.into_iter().collect(),
         f.literals.flat.into_iter().collect(),
-        FuncDebugInfo {
-            spans: f.dbg.spans.into_iter().collect(),
-            locals: f.dbg.locals.into_iter().collect(),
-            upvalues: f.dbg.upvalues.into_iter().collect(),
-        },
+        f.dbg.finish(),
     );
     let closure = ClosureInfo::new(id, f.upvalues.into_iter().map(|c| c.info).collect());
 
@@ -1480,11 +1496,7 @@ fn emit_func<'a>(
         f.ra.max_size,
         f.code.into_iter().collect(),
         f.literals.flat.into_iter().collect(),
-        FuncDebugInfo {
-            spans: f.dbg.spans.into_iter().collect(),
-            locals: f.dbg.locals.into_iter().collect(),
-            upvalues: f.dbg.upvalues.into_iter().collect(),
-        },
+        f.dbg.finish(),
     ))
 }
 
@@ -2016,7 +2028,9 @@ fn emit_stmt_for_range<'a>(
     let Ok(offset) = Imm16s::try_from(offset) else {
         return error_span("jump offset is too large", span).into();
     };
-    m.emit(asm::forloop(control, offset), span);
+    if m.emit(asm::forloop(control, offset), span).is_some() {
+        f!(m).dbg.labels.push(condition_label.pos as u32);
+    }
 
     m.end_loop(prev_loop)?;
 
@@ -4197,7 +4211,9 @@ fn emit_forward_jmp<'a>(m: &mut State<'a>, span: Span, label: &mut ForwardLabel<
 fn emit_backward_jmp<'a>(m: &mut State<'a>, span: Span, label: BackwardLabel) -> Result<()> {
     let pos = f!(m).code.len();
     let offset = label.offset(pos, span)?;
-    m.emit(asm::jmp(offset), span);
+    if m.emit(asm::jmp(offset), span).is_some() {
+        f!(m).dbg.labels.push(label.pos as u32);
+    }
     Ok(())
 }
 

@@ -20,6 +20,7 @@ OK
     v = r1
   .code
   0  lsmi r1, 0
-  1  jmp 1   ; to 2
+  1  jmp L0
+  L0:
   2  lnil r0
   3  ret

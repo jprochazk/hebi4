@@ -26,28 +26,35 @@ OK
    0  lsmi r1, 0
    1  lsmi r2, 1
    2  islt r1, r2
-   3  jmp 3   ; to 6
+   3  jmp L0
    4  lnil r0
-   5  jmp 22   ; to 27
+   5  jmp L6
+  L0:
    6  isgt r1, r2
-   7  jmp 3   ; to 10
+   7  jmp L1
    8  lnil r0
-   9  jmp 18   ; to 27
+   9  jmp L6
+  L1:
   10  isle r1, r2
-  11  jmp 3   ; to 14
+  11  jmp L2
   12  lnil r0
-  13  jmp 14   ; to 27
+  13  jmp L6
+  L2:
   14  isge r1, r2
-  15  jmp 3   ; to 18
+  15  jmp L3
   16  lnil r0
-  17  jmp 10   ; to 27
+  17  jmp L6
+  L3:
   18  iseq r1, r2
-  19  jmp 3   ; to 22
+  19  jmp L4
   20  lnil r0
-  21  jmp 6   ; to 27
+  21  jmp L6
+  L4:
   22  isne r1, r2
-  23  jmp 3   ; to 26
+  23  jmp L5
   24  lnil r0
-  25  jmp 2   ; to 27
+  25  jmp L6
+  L5:
   26  lnil r0
+  L6:
   27  ret

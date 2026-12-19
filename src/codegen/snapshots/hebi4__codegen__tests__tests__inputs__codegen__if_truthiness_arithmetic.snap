@@ -24,18 +24,21 @@ OK
    1  lsmi r2, 3
    2  add r3, r1, r2
    3  istrue r3
-   4  jmp 3   ; to 7
+   4  jmp L0
    5  lsmi r0, 1
    6  ret
+  L0:
    7  sub r3, r1, 5
    8  istrue r3
-   9  jmp 3   ; to 12
+   9  jmp L1
   10  lsmi r0, 2
   11  ret
+  L1:
   12  mul r0, r1, 0
   13  istrue r0
-  14  jmp 3   ; to 17
+  14  jmp L2
   15  lsmi r0, 3
   16  ret
+  L2:
   17  lnil r0
   18  ret

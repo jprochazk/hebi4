@@ -18,8 +18,10 @@ OK
   .code
   0  lsmi r1, 1
   1  iseqi r1, 1
-  2  jmp 3   ; to 5
+  2  jmp L0
   3  lstr r0, "ok"
-  4  jmp 2   ; to 6
+  4  jmp L1
+  L0:
   5  lstr r0, "err"
+  L1:
   6  ret

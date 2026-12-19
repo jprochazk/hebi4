@@ -27,8 +27,10 @@ OK
   0  lsmi r1, 1
   1  lsmi r2, 0
   2  istrue r1
-  3  jmp 3   ; to 6
+  3  jmp L0
   4  lsmi r2, 10
-  5  jmp 2   ; to 7
+  5  jmp L1
+  L0:
   6  lsmi r2, 20
+  L1:
   7  retv r2

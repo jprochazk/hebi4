@@ -22,13 +22,14 @@ OK
     a = r1
     b = r2
   .code
-   0  lsmi r1, 0
-   1  lsmi r2, 1
-   2  islt r1, r2
-   3  jmp 5   ; to 8
-   4  isge r2, r1
-   5  jmp 3   ; to 8
-   6  lsmi r0, 0
-   7  ret
-   8  lsmi r0, 1
-   9  ret
+  0  lsmi r1, 0
+  1  lsmi r2, 1
+  2  islt r1, r2
+  3  jmp L0
+  4  isge r2, r1
+  5  jmp L0
+  6  lsmi r0, 0
+  7  ret
+  L0:
+  8  lsmi r0, 1
+  9  ret

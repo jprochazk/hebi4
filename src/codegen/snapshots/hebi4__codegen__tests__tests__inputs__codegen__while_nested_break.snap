@@ -27,19 +27,23 @@ OK
     k = r3
     m = r2
   .code
+  L0:
    0  ltrue r1
    1  istrue r1
-   2  jmp 12   ; to 14
+   2  jmp L3
    3  lsmi r1, 0
+  L1:
    4  lsmi r3, 5
    5  islt r1, r3
-   6  jmp 5   ; to 11
+   6  jmp L2
    7  lsmi r2, 1
-   8  jmp 3   ; to 11
+   8  jmp L2
    9  lsmi r3, 2
-  10  jmp -6   ; to 4
-  11  jmp 3   ; to 14
+  10  jmp L1
+  L2:
+  11  jmp L3
   12  lsmi r2, 3
-  13  jmp -13   ; to 0
+  13  jmp L0
+  L3:
   14  lnil r0
   15  ret

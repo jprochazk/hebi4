@@ -54,7 +54,7 @@ impl<'a> std::fmt::Display for DisasmFuncWithSrc<'a> {
 
         let code = func.code();
         writeln!(f, "  .code")?;
-        let width = num_digits(code.len());
+        let width = num_digits(code.len().saturating_sub(1));
         // let mut prev_span = None;
         for (i, insn) in code.iter().enumerate() {
             // let span = Location::from_source_span(src, dbg.spans[i]).line_span();
@@ -63,6 +63,10 @@ impl<'a> std::fmt::Display for DisasmFuncWithSrc<'a> {
 
             //     writeln!(f, "  # {}", &src[span])?;
             // }
+
+            if let Some(label_idx) = func.label_for(i as isize) {
+                writeln!(f, "  L{label_idx}:")?;
+            }
 
             write!(
                 f,
@@ -151,9 +155,19 @@ impl std::fmt::Display for DisasmInsnWithSrc<'_> {
             )?,
             I::Llist { dst, cap } => writeln!(f, "llist {dst}, {cap}")?,
             I::Ltable { dst, cap } => writeln!(f, "ltable {dst}, {cap}")?,
-            I::Jmp { rel } => writeln!(f, "jmp {rel}   ; to {}", (i as isize) + rel.sz())?,
+            I::Jmp { rel } => {
+                let target = (i as isize) + rel.sz();
+                match func.label_for(target) {
+                    Some(label_idx) => writeln!(f, "jmp L{label_idx}")?,
+                    None => writeln!(f, "jmp <invalid label>")?,
+                }
+            }
             I::Forloop { dst, rel } => {
-                writeln!(f, "forloop {dst}, {rel}   ; to {}", (i as isize) + rel.sz())?
+                let target = (i as isize) + rel.sz();
+                match func.label_for(target) {
+                    Some(label_idx) => writeln!(f, "forloop {dst}, L{label_idx}")?,
+                    None => writeln!(f, "forloop {dst}, <invalid label>")?,
+                }
             }
             I::Islt { lhs, rhs } => writeln!(f, "islt {lhs}, {rhs}")?,
             I::Isle { lhs, rhs } => writeln!(f, "isle {lhs}, {rhs}")?,
@@ -381,6 +395,15 @@ impl crate::module::FuncInfo {
             unreachable!();
         };
         info.func
+    }
+
+    fn labels(&self) -> &[u32] {
+        self.dbg().map(|dbg| &*dbg.labels).unwrap_or_default()
+    }
+
+    fn label_for(&self, target: isize) -> Option<usize> {
+        let target = u32::try_from(target).ok()?;
+        self.labels().binary_search(&target).ok()
     }
 
     fn literal(&self, at: usize) -> &crate::module::Literal {

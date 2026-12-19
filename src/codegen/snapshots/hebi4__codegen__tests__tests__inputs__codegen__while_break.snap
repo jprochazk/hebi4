@@ -20,12 +20,14 @@ OK
     i = r1
     j = r2
   .code
+  L0:
   0  ltrue r1
   1  istrue r1
-  2  jmp 5   ; to 7
+  2  jmp L1
   3  lsmi r1, 0
-  4  jmp 3   ; to 7
+  4  jmp L1
   5  lsmi r2, 1
-  6  jmp -6   ; to 0
+  6  jmp L0
+  L1:
   7  lnil r0
   8  ret

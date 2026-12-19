@@ -18,9 +18,11 @@ OK
     i = r1
   .code
   0  lsmi r1, 0
+  L0:
   1  lsmi r3, 5
   2  islt r1, r3
-  3  jmp 2   ; to 5
-  4  jmp -3   ; to 1
+  3  jmp L1
+  4  jmp L0
+  L1:
   5  lnil r0
   6  ret
