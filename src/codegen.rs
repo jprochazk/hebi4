@@ -116,6 +116,8 @@ use opcodes::{
 };
 use rustc_hash::FxBuildHasher;
 
+#[cfg(feature = "tco")]
+use crate::vm::{Control, VmState};
 use crate::{
     ast::{self, Ast, Ident, Node, NodeList, Stmt, f64n},
     codegen::opcodes::{HostId, Mvar, Uv},
@@ -126,7 +128,7 @@ use crate::{
         Module, UpvalueDescriptor,
     },
     span::Span,
-    vm::{Control, VmState, value::ValueRaw},
+    vm::value::ValueRaw,
 };
 
 macro_rules! f {

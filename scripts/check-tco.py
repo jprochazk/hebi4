@@ -7,7 +7,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-JUMP_TABLE_PREFIX = "hebi4::vm::JT::"
+VM_PREFIX = "hebi4::vm::"
 TCO_EXCEPTIONS = {"stop"}
 
 X86_64_REGS = {
@@ -121,9 +121,28 @@ def parse_opcodes(path: Path) -> list[str]:
     return names
 
 
+def nightly_cargo() -> list[str]:
+    result = subprocess.run(
+        ["rustc", "--version"], check=False, text=True, capture_output=True
+    )
+    if "nightly" in result.stdout:
+        return ["cargo"]
+    return ["cargo", "+nightly"]
+
+
 def main() -> None:
     arch = detect_arch()
-    run(["cargo", "build", "--release", "--package=hebi4-cli", "--bin=hebi4"])
+    run(
+        [
+            *nightly_cargo(),
+            "build",
+            "--release",
+            "--package=hebi4-cli",
+            "--bin=hebi4",
+            "--features",
+            "tco",
+        ]
+    )
 
     objdump_cmd = ["objdump", "-C", "--no-addresses", "--no-show-raw-insn", "-j", ".text"]
     if arch == "x86_64":
@@ -132,19 +151,22 @@ def main() -> None:
     disasm = run(objdump_cmd, capture=True)
 
     print("Parsing sections")
+    expected_opcodes = parse_opcodes(Path("src/codegen/opcodes.s"))
+    expected_set = set(expected_opcodes)
     jt_names: set[str] = set()
     missing_tco: list[str] = []
 
-    for section_name, code in parse_sections(disasm, JUMP_TABLE_PREFIX):
-        short = section_name[len(JUMP_TABLE_PREFIX):]
-        opcode_name = short.split("::", 1)[0]
+    for section_name, code in parse_sections(disasm, VM_PREFIX):
+        opcode_name = section_name[len(VM_PREFIX):]
+        if opcode_name not in expected_set:
+            continue
         jt_names.add(opcode_name)
 
         if not has_tail_call(code, arch) and opcode_name not in TCO_EXCEPTIONS:
             missing_tco.append(section_name)
 
     failed = False
-    missing_ops = [op for op in parse_opcodes(Path("src/codegen/opcodes.s")) if op not in jt_names]
+    missing_ops = [op for op in expected_opcodes if op not in jt_names]
     if missing_ops:
         print("Missing JT entries for opcodes:", file=sys.stderr)
         for op in missing_ops:

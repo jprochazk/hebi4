@@ -624,9 +624,12 @@ fn emit_prelude() -> TokenStream {
     quote! {
         #![allow(unsafe_op_in_unsafe_fn, dead_code, unused_variables)]
 
+        #[cfg(feature = "tco")]
         use core::ptr::NonNull;
 
-        use super::{Control, ValueRaw, VmState};
+        #[cfg(feature = "tco")]
+        use super::{Control, VmState};
+        use super::ValueRaw;
 
         #[macro_use]
         mod runtime;
@@ -733,26 +736,18 @@ fn emit_operand_structs(is: &Instructions) -> TokenStream {
             pub struct #name(Insn);
 
             impl #name {
+                #[inline(always)]
+                pub const fn from_insn(insn: Insn) -> Self {
+                    Self(insn)
+                }
+
                 #(#methods)*
             }
         }
     });
 
-    let aliases = is.flat.iter().map(|i| {
-        let alias = ident(i.name);
-        let ty = ident(&i.type_name().to_string());
-        quote! { pub type #alias = super::#ty; }
-    });
-
     quote! {
         #(#structs)*
-
-        #[doc(hidden)]
-        pub mod __operands {
-            #![allow(non_camel_case_types)]
-
-            #(#aliases)*
-        }
     }
 }
 
@@ -805,12 +800,27 @@ fn emit_jump_table(is: &Instructions) -> TokenStream {
         quote! { pub #name: OpaqueHandler }
     });
 
+    let jump_table_entries = is.flat.iter().map(|i| {
+        let name = ident(i.name);
+        quote! { #name }
+    });
+
+    let match_arms = is.flat.iter().map(|i| {
+        let name = ident(i.name);
+        let ty = ident(&i.type_name().to_string());
+        quote! {
+            Opcode::#ty => #name($vm, $ip, #ty::from_insn($insn), $sp)
+        }
+    });
+
     quote! {
+        #[cfg(feature = "tco")]
         #[repr(C)]
         pub struct JumpTable {
             #(#fields,)*
         }
 
+        #[cfg(feature = "tco")]
         impl JumpTable {
             #[inline]
             pub fn as_ptr(&self) -> Jt {
@@ -818,6 +828,24 @@ fn emit_jump_table(is: &Instructions) -> TokenStream {
                 let ptr = unsafe { NonNull::new_unchecked(ptr) };
                 Jt(ptr)
             }
+        }
+
+        #[cfg(feature = "tco")]
+        macro_rules! jump_table_all {
+            () => {
+                JumpTable {
+                    #(#jump_table_entries,)*
+                }
+            };
+        }
+
+        #[cfg(not(feature = "tco"))]
+        macro_rules! dispatch_match {
+            ($insn:expr, $vm:expr, $ip:expr, $sp:expr) => {
+                match $insn.op() {
+                    #(#match_arms,)*
+                }
+            };
         }
     }
 }

@@ -1,3 +1,5 @@
+#![cfg_attr(feature = "tco", allow(incomplete_features))]
+#![cfg_attr(feature = "tco", feature(explicit_tail_calls, rust_preserve_none_cc))]
 #![allow(dead_code, unused_variables)] // TEMP
 #![allow(private_bounds)] // intentional
 #![allow(unsafe_op_in_unsafe_fn)] // this largely doesn't help

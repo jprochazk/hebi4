@@ -4,9 +4,12 @@
 
 #![allow(unsafe_op_in_unsafe_fn, dead_code, unused_variables)]
 
+#[cfg(feature = "tco")]
 use core::ptr::NonNull;
 
-use super::{Control, ValueRaw, VmState};
+use super::ValueRaw;
+#[cfg(feature = "tco")]
+use super::{Control, VmState};
 
 #[macro_use]
 mod runtime;
@@ -580,13 +583,24 @@ impl Opcode {
 #[repr(transparent)]
 pub struct Nop(Insn);
 
-impl Nop {}
+impl Nop {
+    #[inline(always)]
+    pub const fn from_insn(insn: Insn) -> Self {
+        Self(insn)
+    }
+}
+
 /// Move value from register `src` to register `dst`.
 #[derive(Clone, Copy)]
 #[repr(transparent)]
 pub struct Mov(Insn);
 
 impl Mov {
+    #[inline(always)]
+    pub const fn from_insn(insn: Insn) -> Self {
+        Self(insn)
+    }
+
     #[inline(always)]
     pub fn dst(self) -> Reg {
         Reg(self.0.a())
@@ -605,6 +619,11 @@ pub struct Lmvar(Insn);
 
 impl Lmvar {
     #[inline(always)]
+    pub const fn from_insn(insn: Insn) -> Self {
+        Self(insn)
+    }
+
+    #[inline(always)]
     pub fn dst(self) -> Reg {
         Reg(self.0.a())
     }
@@ -621,6 +640,11 @@ impl Lmvar {
 pub struct Smvar(Insn);
 
 impl Smvar {
+    #[inline(always)]
+    pub const fn from_insn(insn: Insn) -> Self {
+        Self(insn)
+    }
+
     #[inline(always)]
     pub fn dst(self) -> Mvar {
         Mvar(self.0.a())
@@ -639,6 +663,11 @@ pub struct Luv(Insn);
 
 impl Luv {
     #[inline(always)]
+    pub const fn from_insn(insn: Insn) -> Self {
+        Self(insn)
+    }
+
+    #[inline(always)]
     pub fn dst(self) -> Reg {
         Reg(self.0.a())
     }
@@ -656,6 +685,11 @@ pub struct Suv(Insn);
 
 impl Suv {
     #[inline(always)]
+    pub const fn from_insn(insn: Insn) -> Self {
+        Self(insn)
+    }
+
+    #[inline(always)]
     pub fn dst(self) -> Uv {
         Uv(self.0.a())
     }
@@ -672,6 +706,11 @@ impl Suv {
 pub struct Lidx(Insn);
 
 impl Lidx {
+    #[inline(always)]
+    pub const fn from_insn(insn: Insn) -> Self {
+        Self(insn)
+    }
+
     #[inline(always)]
     pub fn dst(self) -> Reg {
         Reg(self.0.a())
@@ -695,6 +734,11 @@ pub struct Lidxn(Insn);
 
 impl Lidxn {
     #[inline(always)]
+    pub const fn from_insn(insn: Insn) -> Self {
+        Self(insn)
+    }
+
+    #[inline(always)]
     pub fn dst(self) -> Reg {
         Reg(self.0.a())
     }
@@ -716,6 +760,11 @@ impl Lidxn {
 pub struct Sidx(Insn);
 
 impl Sidx {
+    #[inline(always)]
+    pub const fn from_insn(insn: Insn) -> Self {
+        Self(insn)
+    }
+
     #[inline(always)]
     pub fn target(self) -> Reg {
         Reg(self.0.a())
@@ -739,6 +788,11 @@ pub struct Sidxn(Insn);
 
 impl Sidxn {
     #[inline(always)]
+    pub const fn from_insn(insn: Insn) -> Self {
+        Self(insn)
+    }
+
+    #[inline(always)]
     pub fn target(self) -> Reg {
         Reg(self.0.a())
     }
@@ -760,6 +814,11 @@ impl Sidxn {
 pub struct Lkey(Insn);
 
 impl Lkey {
+    #[inline(always)]
+    pub const fn from_insn(insn: Insn) -> Self {
+        Self(insn)
+    }
+
     #[inline(always)]
     pub fn dst(self) -> Reg {
         Reg(self.0.a())
@@ -783,6 +842,11 @@ pub struct Lkeyc(Insn);
 
 impl Lkeyc {
     #[inline(always)]
+    pub const fn from_insn(insn: Insn) -> Self {
+        Self(insn)
+    }
+
+    #[inline(always)]
     pub fn dst(self) -> Reg {
         Reg(self.0.a())
     }
@@ -804,6 +868,11 @@ impl Lkeyc {
 pub struct Skey(Insn);
 
 impl Skey {
+    #[inline(always)]
+    pub const fn from_insn(insn: Insn) -> Self {
+        Self(insn)
+    }
+
     #[inline(always)]
     pub fn target(self) -> Reg {
         Reg(self.0.a())
@@ -827,6 +896,11 @@ pub struct Skeyc(Insn);
 
 impl Skeyc {
     #[inline(always)]
+    pub const fn from_insn(insn: Insn) -> Self {
+        Self(insn)
+    }
+
+    #[inline(always)]
     pub fn target(self) -> Reg {
         Reg(self.0.a())
     }
@@ -849,6 +923,11 @@ pub struct Lnil(Insn);
 
 impl Lnil {
     #[inline(always)]
+    pub const fn from_insn(insn: Insn) -> Self {
+        Self(insn)
+    }
+
+    #[inline(always)]
     pub fn dst(self) -> Reg {
         Reg(self.0.a())
     }
@@ -860,6 +939,11 @@ impl Lnil {
 pub struct Lsmi(Insn);
 
 impl Lsmi {
+    #[inline(always)]
+    pub const fn from_insn(insn: Insn) -> Self {
+        Self(insn)
+    }
+
     #[inline(always)]
     pub fn dst(self) -> Reg {
         Reg(self.0.a())
@@ -878,6 +962,11 @@ pub struct Ltrue(Insn);
 
 impl Ltrue {
     #[inline(always)]
+    pub const fn from_insn(insn: Insn) -> Self {
+        Self(insn)
+    }
+
+    #[inline(always)]
     pub fn dst(self) -> Reg {
         Reg(self.0.a())
     }
@@ -889,6 +978,11 @@ impl Ltrue {
 pub struct Lfalse(Insn);
 
 impl Lfalse {
+    #[inline(always)]
+    pub const fn from_insn(insn: Insn) -> Self {
+        Self(insn)
+    }
+
     #[inline(always)]
     pub fn dst(self) -> Reg {
         Reg(self.0.a())
@@ -903,6 +997,11 @@ impl Lfalse {
 pub struct Lint(Insn);
 
 impl Lint {
+    #[inline(always)]
+    pub const fn from_insn(insn: Insn) -> Self {
+        Self(insn)
+    }
+
     #[inline(always)]
     pub fn dst(self) -> Reg {
         Reg(self.0.a())
@@ -923,6 +1022,11 @@ pub struct Lnum(Insn);
 
 impl Lnum {
     #[inline(always)]
+    pub const fn from_insn(insn: Insn) -> Self {
+        Self(insn)
+    }
+
+    #[inline(always)]
     pub fn dst(self) -> Reg {
         Reg(self.0.a())
     }
@@ -941,6 +1045,11 @@ impl Lnum {
 pub struct Lstr(Insn);
 
 impl Lstr {
+    #[inline(always)]
+    pub const fn from_insn(insn: Insn) -> Self {
+        Self(insn)
+    }
+
     #[inline(always)]
     pub fn dst(self) -> Reg {
         Reg(self.0.a())
@@ -961,6 +1070,11 @@ pub struct Lclosure(Insn);
 
 impl Lclosure {
     #[inline(always)]
+    pub const fn from_insn(insn: Insn) -> Self {
+        Self(insn)
+    }
+
+    #[inline(always)]
     pub fn dst(self) -> Reg {
         Reg(self.0.a())
     }
@@ -977,6 +1091,11 @@ impl Lclosure {
 pub struct Lfunc(Insn);
 
 impl Lfunc {
+    #[inline(always)]
+    pub const fn from_insn(insn: Insn) -> Self {
+        Self(insn)
+    }
+
     #[inline(always)]
     pub fn dst(self) -> Reg {
         Reg(self.0.a())
@@ -995,6 +1114,11 @@ pub struct Lhost(Insn);
 
 impl Lhost {
     #[inline(always)]
+    pub const fn from_insn(insn: Insn) -> Self {
+        Self(insn)
+    }
+
+    #[inline(always)]
     pub fn dst(self) -> Reg {
         Reg(self.0.a())
     }
@@ -1011,6 +1135,11 @@ impl Lhost {
 pub struct Llist(Insn);
 
 impl Llist {
+    #[inline(always)]
+    pub const fn from_insn(insn: Insn) -> Self {
+        Self(insn)
+    }
+
     #[inline(always)]
     pub fn dst(self) -> Reg {
         Reg(self.0.a())
@@ -1029,6 +1158,11 @@ pub struct Ltable(Insn);
 
 impl Ltable {
     #[inline(always)]
+    pub const fn from_insn(insn: Insn) -> Self {
+        Self(insn)
+    }
+
+    #[inline(always)]
     pub fn dst(self) -> Reg {
         Reg(self.0.a())
     }
@@ -1046,6 +1180,11 @@ pub struct Jmp(Insn);
 
 impl Jmp {
     #[inline(always)]
+    pub const fn from_insn(insn: Insn) -> Self {
+        Self(insn)
+    }
+
+    #[inline(always)]
     pub fn rel(self) -> Imm24s {
         Imm24s(self.0.A().as_i24())
     }
@@ -1057,6 +1196,11 @@ impl Jmp {
 pub struct Forloop(Insn);
 
 impl Forloop {
+    #[inline(always)]
+    pub const fn from_insn(insn: Insn) -> Self {
+        Self(insn)
+    }
+
     #[inline(always)]
     pub fn dst(self) -> Reg {
         Reg(self.0.a())
@@ -1075,6 +1219,11 @@ pub struct Islt(Insn);
 
 impl Islt {
     #[inline(always)]
+    pub const fn from_insn(insn: Insn) -> Self {
+        Self(insn)
+    }
+
+    #[inline(always)]
     pub fn lhs(self) -> Reg {
         Reg(self.0.a())
     }
@@ -1091,6 +1240,11 @@ impl Islt {
 pub struct Isle(Insn);
 
 impl Isle {
+    #[inline(always)]
+    pub const fn from_insn(insn: Insn) -> Self {
+        Self(insn)
+    }
+
     #[inline(always)]
     pub fn lhs(self) -> Reg {
         Reg(self.0.a())
@@ -1109,6 +1263,11 @@ pub struct Isgt(Insn);
 
 impl Isgt {
     #[inline(always)]
+    pub const fn from_insn(insn: Insn) -> Self {
+        Self(insn)
+    }
+
+    #[inline(always)]
     pub fn lhs(self) -> Reg {
         Reg(self.0.a())
     }
@@ -1125,6 +1284,11 @@ impl Isgt {
 pub struct Isge(Insn);
 
 impl Isge {
+    #[inline(always)]
+    pub const fn from_insn(insn: Insn) -> Self {
+        Self(insn)
+    }
+
     #[inline(always)]
     pub fn lhs(self) -> Reg {
         Reg(self.0.a())
@@ -1143,6 +1307,11 @@ pub struct Iseq(Insn);
 
 impl Iseq {
     #[inline(always)]
+    pub const fn from_insn(insn: Insn) -> Self {
+        Self(insn)
+    }
+
+    #[inline(always)]
     pub fn lhs(self) -> Reg {
         Reg(self.0.a())
     }
@@ -1159,6 +1328,11 @@ impl Iseq {
 pub struct Isne(Insn);
 
 impl Isne {
+    #[inline(always)]
+    pub const fn from_insn(insn: Insn) -> Self {
+        Self(insn)
+    }
+
     #[inline(always)]
     pub fn lhs(self) -> Reg {
         Reg(self.0.a())
@@ -1177,6 +1351,11 @@ pub struct Isnil(Insn);
 
 impl Isnil {
     #[inline(always)]
+    pub const fn from_insn(insn: Insn) -> Self {
+        Self(insn)
+    }
+
+    #[inline(always)]
     pub fn v(self) -> Reg {
         Reg(self.0.a())
     }
@@ -1188,6 +1367,11 @@ impl Isnil {
 pub struct Isnotnil(Insn);
 
 impl Isnotnil {
+    #[inline(always)]
+    pub const fn from_insn(insn: Insn) -> Self {
+        Self(insn)
+    }
+
     #[inline(always)]
     pub fn v(self) -> Reg {
         Reg(self.0.a())
@@ -1201,6 +1385,11 @@ pub struct Istrue(Insn);
 
 impl Istrue {
     #[inline(always)]
+    pub const fn from_insn(insn: Insn) -> Self {
+        Self(insn)
+    }
+
+    #[inline(always)]
     pub fn v(self) -> Reg {
         Reg(self.0.a())
     }
@@ -1213,6 +1402,11 @@ pub struct Isfalse(Insn);
 
 impl Isfalse {
     #[inline(always)]
+    pub const fn from_insn(insn: Insn) -> Self {
+        Self(insn)
+    }
+
+    #[inline(always)]
     pub fn v(self) -> Reg {
         Reg(self.0.a())
     }
@@ -1224,6 +1418,11 @@ impl Isfalse {
 pub struct Iseqs(Insn);
 
 impl Iseqs {
+    #[inline(always)]
+    pub const fn from_insn(insn: Insn) -> Self {
+        Self(insn)
+    }
+
     #[inline(always)]
     pub fn lhs(self) -> Reg {
         Reg(self.0.a())
@@ -1242,6 +1441,11 @@ pub struct Isnes(Insn);
 
 impl Isnes {
     #[inline(always)]
+    pub const fn from_insn(insn: Insn) -> Self {
+        Self(insn)
+    }
+
+    #[inline(always)]
     pub fn lhs(self) -> Reg {
         Reg(self.0.a())
     }
@@ -1258,6 +1462,11 @@ impl Isnes {
 pub struct Iseqi(Insn);
 
 impl Iseqi {
+    #[inline(always)]
+    pub const fn from_insn(insn: Insn) -> Self {
+        Self(insn)
+    }
+
     #[inline(always)]
     pub fn lhs(self) -> Reg {
         Reg(self.0.a())
@@ -1276,6 +1485,11 @@ pub struct Isnei(Insn);
 
 impl Isnei {
     #[inline(always)]
+    pub const fn from_insn(insn: Insn) -> Self {
+        Self(insn)
+    }
+
+    #[inline(always)]
     pub fn lhs(self) -> Reg {
         Reg(self.0.a())
     }
@@ -1292,6 +1506,11 @@ impl Isnei {
 pub struct Iseqf(Insn);
 
 impl Iseqf {
+    #[inline(always)]
+    pub const fn from_insn(insn: Insn) -> Self {
+        Self(insn)
+    }
+
     #[inline(always)]
     pub fn lhs(self) -> Reg {
         Reg(self.0.a())
@@ -1310,6 +1529,11 @@ pub struct Isnef(Insn);
 
 impl Isnef {
     #[inline(always)]
+    pub const fn from_insn(insn: Insn) -> Self {
+        Self(insn)
+    }
+
+    #[inline(always)]
     pub fn lhs(self) -> Reg {
         Reg(self.0.a())
     }
@@ -1326,6 +1550,11 @@ impl Isnef {
 pub struct Isltv(Insn);
 
 impl Isltv {
+    #[inline(always)]
+    pub const fn from_insn(insn: Insn) -> Self {
+        Self(insn)
+    }
+
     #[inline(always)]
     pub fn dst(self) -> Reg {
         Reg(self.0.a())
@@ -1349,6 +1578,11 @@ pub struct Islev(Insn);
 
 impl Islev {
     #[inline(always)]
+    pub const fn from_insn(insn: Insn) -> Self {
+        Self(insn)
+    }
+
+    #[inline(always)]
     pub fn dst(self) -> Reg {
         Reg(self.0.a())
     }
@@ -1370,6 +1604,11 @@ impl Islev {
 pub struct Isgtv(Insn);
 
 impl Isgtv {
+    #[inline(always)]
+    pub const fn from_insn(insn: Insn) -> Self {
+        Self(insn)
+    }
+
     #[inline(always)]
     pub fn dst(self) -> Reg {
         Reg(self.0.a())
@@ -1393,6 +1632,11 @@ pub struct Isgev(Insn);
 
 impl Isgev {
     #[inline(always)]
+    pub const fn from_insn(insn: Insn) -> Self {
+        Self(insn)
+    }
+
+    #[inline(always)]
     pub fn dst(self) -> Reg {
         Reg(self.0.a())
     }
@@ -1414,6 +1658,11 @@ impl Isgev {
 pub struct Iseqv(Insn);
 
 impl Iseqv {
+    #[inline(always)]
+    pub const fn from_insn(insn: Insn) -> Self {
+        Self(insn)
+    }
+
     #[inline(always)]
     pub fn dst(self) -> Reg {
         Reg(self.0.a())
@@ -1437,6 +1686,11 @@ pub struct Isnev(Insn);
 
 impl Isnev {
     #[inline(always)]
+    pub const fn from_insn(insn: Insn) -> Self {
+        Self(insn)
+    }
+
+    #[inline(always)]
     pub fn dst(self) -> Reg {
         Reg(self.0.a())
     }
@@ -1458,6 +1712,11 @@ impl Isnev {
 pub struct Addvv(Insn);
 
 impl Addvv {
+    #[inline(always)]
+    pub const fn from_insn(insn: Insn) -> Self {
+        Self(insn)
+    }
+
     #[inline(always)]
     pub fn dst(self) -> Reg {
         Reg(self.0.a())
@@ -1481,6 +1740,11 @@ pub struct Addvn(Insn);
 
 impl Addvn {
     #[inline(always)]
+    pub const fn from_insn(insn: Insn) -> Self {
+        Self(insn)
+    }
+
+    #[inline(always)]
     pub fn dst(self) -> Reg {
         Reg(self.0.a())
     }
@@ -1502,6 +1766,11 @@ impl Addvn {
 pub struct Addnv(Insn);
 
 impl Addnv {
+    #[inline(always)]
+    pub const fn from_insn(insn: Insn) -> Self {
+        Self(insn)
+    }
+
     #[inline(always)]
     pub fn dst(self) -> Reg {
         Reg(self.0.a())
@@ -1525,6 +1794,11 @@ pub struct Subvv(Insn);
 
 impl Subvv {
     #[inline(always)]
+    pub const fn from_insn(insn: Insn) -> Self {
+        Self(insn)
+    }
+
+    #[inline(always)]
     pub fn dst(self) -> Reg {
         Reg(self.0.a())
     }
@@ -1546,6 +1820,11 @@ impl Subvv {
 pub struct Subvn(Insn);
 
 impl Subvn {
+    #[inline(always)]
+    pub const fn from_insn(insn: Insn) -> Self {
+        Self(insn)
+    }
+
     #[inline(always)]
     pub fn dst(self) -> Reg {
         Reg(self.0.a())
@@ -1569,6 +1848,11 @@ pub struct Subnv(Insn);
 
 impl Subnv {
     #[inline(always)]
+    pub const fn from_insn(insn: Insn) -> Self {
+        Self(insn)
+    }
+
+    #[inline(always)]
     pub fn dst(self) -> Reg {
         Reg(self.0.a())
     }
@@ -1590,6 +1874,11 @@ impl Subnv {
 pub struct Mulvv(Insn);
 
 impl Mulvv {
+    #[inline(always)]
+    pub const fn from_insn(insn: Insn) -> Self {
+        Self(insn)
+    }
+
     #[inline(always)]
     pub fn dst(self) -> Reg {
         Reg(self.0.a())
@@ -1613,6 +1902,11 @@ pub struct Mulvn(Insn);
 
 impl Mulvn {
     #[inline(always)]
+    pub const fn from_insn(insn: Insn) -> Self {
+        Self(insn)
+    }
+
+    #[inline(always)]
     pub fn dst(self) -> Reg {
         Reg(self.0.a())
     }
@@ -1634,6 +1928,11 @@ impl Mulvn {
 pub struct Mulnv(Insn);
 
 impl Mulnv {
+    #[inline(always)]
+    pub const fn from_insn(insn: Insn) -> Self {
+        Self(insn)
+    }
+
     #[inline(always)]
     pub fn dst(self) -> Reg {
         Reg(self.0.a())
@@ -1657,6 +1956,11 @@ pub struct Divvv(Insn);
 
 impl Divvv {
     #[inline(always)]
+    pub const fn from_insn(insn: Insn) -> Self {
+        Self(insn)
+    }
+
+    #[inline(always)]
     pub fn dst(self) -> Reg {
         Reg(self.0.a())
     }
@@ -1678,6 +1982,11 @@ impl Divvv {
 pub struct Divvn(Insn);
 
 impl Divvn {
+    #[inline(always)]
+    pub const fn from_insn(insn: Insn) -> Self {
+        Self(insn)
+    }
+
     #[inline(always)]
     pub fn dst(self) -> Reg {
         Reg(self.0.a())
@@ -1701,6 +2010,11 @@ pub struct Divnv(Insn);
 
 impl Divnv {
     #[inline(always)]
+    pub const fn from_insn(insn: Insn) -> Self {
+        Self(insn)
+    }
+
+    #[inline(always)]
     pub fn dst(self) -> Reg {
         Reg(self.0.a())
     }
@@ -1722,6 +2036,11 @@ impl Divnv {
 pub struct Remvv(Insn);
 
 impl Remvv {
+    #[inline(always)]
+    pub const fn from_insn(insn: Insn) -> Self {
+        Self(insn)
+    }
+
     #[inline(always)]
     pub fn dst(self) -> Reg {
         Reg(self.0.a())
@@ -1745,6 +2064,11 @@ pub struct Remvn(Insn);
 
 impl Remvn {
     #[inline(always)]
+    pub const fn from_insn(insn: Insn) -> Self {
+        Self(insn)
+    }
+
+    #[inline(always)]
     pub fn dst(self) -> Reg {
         Reg(self.0.a())
     }
@@ -1766,6 +2090,11 @@ impl Remvn {
 pub struct Remnv(Insn);
 
 impl Remnv {
+    #[inline(always)]
+    pub const fn from_insn(insn: Insn) -> Self {
+        Self(insn)
+    }
+
     #[inline(always)]
     pub fn dst(self) -> Reg {
         Reg(self.0.a())
@@ -1789,6 +2118,11 @@ pub struct Unm(Insn);
 
 impl Unm {
     #[inline(always)]
+    pub const fn from_insn(insn: Insn) -> Self {
+        Self(insn)
+    }
+
+    #[inline(always)]
     pub fn dst(self) -> Reg {
         Reg(self.0.a())
     }
@@ -1806,6 +2140,11 @@ pub struct Not(Insn);
 
 impl Not {
     #[inline(always)]
+    pub const fn from_insn(insn: Insn) -> Self {
+        Self(insn)
+    }
+
+    #[inline(always)]
     pub fn dst(self) -> Reg {
         Reg(self.0.a())
     }
@@ -1822,6 +2161,11 @@ impl Not {
 pub struct Call(Insn);
 
 impl Call {
+    #[inline(always)]
+    pub const fn from_insn(insn: Insn) -> Self {
+        Self(insn)
+    }
+
     #[inline(always)]
     pub fn dst(self) -> Reg {
         Reg(self.0.a())
@@ -1845,6 +2189,11 @@ pub struct Fastcall(Insn);
 
 impl Fastcall {
     #[inline(always)]
+    pub const fn from_insn(insn: Insn) -> Self {
+        Self(insn)
+    }
+
+    #[inline(always)]
     pub fn dst(self) -> Reg {
         Reg(self.0.a())
     }
@@ -1861,6 +2210,11 @@ impl Fastcall {
 pub struct Hostcall(Insn);
 
 impl Hostcall {
+    #[inline(always)]
+    pub const fn from_insn(insn: Insn) -> Self {
+        Self(insn)
+    }
+
     #[inline(always)]
     pub fn dst(self) -> Reg {
         Reg(self.0.a())
@@ -1882,6 +2236,11 @@ pub struct Import(Insn);
 
 impl Import {
     #[inline(always)]
+    pub const fn from_insn(insn: Insn) -> Self {
+        Self(insn)
+    }
+
+    #[inline(always)]
     pub fn _unused(self) -> Reg {
         Reg(self.0.a())
     }
@@ -1901,6 +2260,11 @@ pub struct Iter(Insn);
 
 impl Iter {
     #[inline(always)]
+    pub const fn from_insn(insn: Insn) -> Self {
+        Self(insn)
+    }
+
+    #[inline(always)]
     pub fn dst(self) -> Reg {
         Reg(self.0.a())
     }
@@ -1916,13 +2280,24 @@ impl Iter {
 #[repr(transparent)]
 pub struct Ret(Insn);
 
-impl Ret {}
+impl Ret {
+    #[inline(always)]
+    pub const fn from_insn(insn: Insn) -> Self {
+        Self(insn)
+    }
+}
+
 /// Return from the current call, using value from `src`.
 #[derive(Clone, Copy)]
 #[repr(transparent)]
 pub struct Retv(Insn);
 
 impl Retv {
+    #[inline(always)]
+    pub const fn from_insn(insn: Insn) -> Self {
+        Self(insn)
+    }
+
     #[inline(always)]
     pub fn src(self) -> Reg {
         Reg(self.0.a())
@@ -1935,85 +2310,11 @@ Never generated by the compiler.*/
 #[repr(transparent)]
 pub struct Stop(Insn);
 
-impl Stop {}
-#[doc(hidden)]
-pub mod __operands {
-    #![allow(non_camel_case_types)]
-    pub type nop = super::Nop;
-    pub type mov = super::Mov;
-    pub type lmvar = super::Lmvar;
-    pub type smvar = super::Smvar;
-    pub type luv = super::Luv;
-    pub type suv = super::Suv;
-    pub type lidx = super::Lidx;
-    pub type lidxn = super::Lidxn;
-    pub type sidx = super::Sidx;
-    pub type sidxn = super::Sidxn;
-    pub type lkey = super::Lkey;
-    pub type lkeyc = super::Lkeyc;
-    pub type skey = super::Skey;
-    pub type skeyc = super::Skeyc;
-    pub type lnil = super::Lnil;
-    pub type lsmi = super::Lsmi;
-    pub type ltrue = super::Ltrue;
-    pub type lfalse = super::Lfalse;
-    pub type lint = super::Lint;
-    pub type lnum = super::Lnum;
-    pub type lstr = super::Lstr;
-    pub type lclosure = super::Lclosure;
-    pub type lfunc = super::Lfunc;
-    pub type lhost = super::Lhost;
-    pub type llist = super::Llist;
-    pub type ltable = super::Ltable;
-    pub type jmp = super::Jmp;
-    pub type forloop = super::Forloop;
-    pub type islt = super::Islt;
-    pub type isle = super::Isle;
-    pub type isgt = super::Isgt;
-    pub type isge = super::Isge;
-    pub type iseq = super::Iseq;
-    pub type isne = super::Isne;
-    pub type isnil = super::Isnil;
-    pub type isnotnil = super::Isnotnil;
-    pub type istrue = super::Istrue;
-    pub type isfalse = super::Isfalse;
-    pub type iseqs = super::Iseqs;
-    pub type isnes = super::Isnes;
-    pub type iseqi = super::Iseqi;
-    pub type isnei = super::Isnei;
-    pub type iseqf = super::Iseqf;
-    pub type isnef = super::Isnef;
-    pub type isltv = super::Isltv;
-    pub type islev = super::Islev;
-    pub type isgtv = super::Isgtv;
-    pub type isgev = super::Isgev;
-    pub type iseqv = super::Iseqv;
-    pub type isnev = super::Isnev;
-    pub type addvv = super::Addvv;
-    pub type addvn = super::Addvn;
-    pub type addnv = super::Addnv;
-    pub type subvv = super::Subvv;
-    pub type subvn = super::Subvn;
-    pub type subnv = super::Subnv;
-    pub type mulvv = super::Mulvv;
-    pub type mulvn = super::Mulvn;
-    pub type mulnv = super::Mulnv;
-    pub type divvv = super::Divvv;
-    pub type divvn = super::Divvn;
-    pub type divnv = super::Divnv;
-    pub type remvv = super::Remvv;
-    pub type remvn = super::Remvn;
-    pub type remnv = super::Remnv;
-    pub type unm = super::Unm;
-    pub type not = super::Not;
-    pub type call = super::Call;
-    pub type fastcall = super::Fastcall;
-    pub type hostcall = super::Hostcall;
-    pub type import = super::Import;
-    pub type iter = super::Iter;
-    pub type ret = super::Ret;
-    pub type retv = super::Retv;
-    pub type stop = super::Stop;
+impl Stop {
+    #[inline(always)]
+    pub const fn from_insn(insn: Insn) -> Self {
+        Self(insn)
+    }
 }
 
 pub mod asm {
@@ -2408,6 +2709,7 @@ pub mod asm {
     }
 }
 
+#[cfg(feature = "tco")]
 #[repr(C)]
 pub struct JumpTable {
     pub nop: OpaqueHandler,
@@ -2487,6 +2789,7 @@ pub struct JumpTable {
     pub stop: OpaqueHandler,
 }
 
+#[cfg(feature = "tco")]
 impl JumpTable {
     #[inline]
     pub fn as_ptr(&self) -> Jt {
@@ -2494,4 +2797,170 @@ impl JumpTable {
         let ptr = unsafe { NonNull::new_unchecked(ptr) };
         Jt(ptr)
     }
+}
+
+#[cfg(feature = "tco")]
+macro_rules! jump_table_all {
+    () => {
+        JumpTable {
+            nop,
+            mov,
+            lmvar,
+            smvar,
+            luv,
+            suv,
+            lidx,
+            lidxn,
+            sidx,
+            sidxn,
+            lkey,
+            lkeyc,
+            skey,
+            skeyc,
+            lnil,
+            lsmi,
+            ltrue,
+            lfalse,
+            lint,
+            lnum,
+            lstr,
+            lclosure,
+            lfunc,
+            lhost,
+            llist,
+            ltable,
+            jmp,
+            forloop,
+            islt,
+            isle,
+            isgt,
+            isge,
+            iseq,
+            isne,
+            isnil,
+            isnotnil,
+            istrue,
+            isfalse,
+            iseqs,
+            isnes,
+            iseqi,
+            isnei,
+            iseqf,
+            isnef,
+            isltv,
+            islev,
+            isgtv,
+            isgev,
+            iseqv,
+            isnev,
+            addvv,
+            addvn,
+            addnv,
+            subvv,
+            subvn,
+            subnv,
+            mulvv,
+            mulvn,
+            mulnv,
+            divvv,
+            divvn,
+            divnv,
+            remvv,
+            remvn,
+            remnv,
+            unm,
+            not,
+            call,
+            fastcall,
+            hostcall,
+            import,
+            iter,
+            ret,
+            retv,
+            stop,
+        }
+    };
+}
+
+#[cfg(not(feature = "tco"))]
+macro_rules! dispatch_match {
+    ($insn:expr, $vm:expr, $ip:expr, $sp:expr) => {
+        match $insn.op() {
+            Opcode::Nop => nop($vm, $ip, Nop::from_insn($insn), $sp),
+            Opcode::Mov => mov($vm, $ip, Mov::from_insn($insn), $sp),
+            Opcode::Lmvar => lmvar($vm, $ip, Lmvar::from_insn($insn), $sp),
+            Opcode::Smvar => smvar($vm, $ip, Smvar::from_insn($insn), $sp),
+            Opcode::Luv => luv($vm, $ip, Luv::from_insn($insn), $sp),
+            Opcode::Suv => suv($vm, $ip, Suv::from_insn($insn), $sp),
+            Opcode::Lidx => lidx($vm, $ip, Lidx::from_insn($insn), $sp),
+            Opcode::Lidxn => lidxn($vm, $ip, Lidxn::from_insn($insn), $sp),
+            Opcode::Sidx => sidx($vm, $ip, Sidx::from_insn($insn), $sp),
+            Opcode::Sidxn => sidxn($vm, $ip, Sidxn::from_insn($insn), $sp),
+            Opcode::Lkey => lkey($vm, $ip, Lkey::from_insn($insn), $sp),
+            Opcode::Lkeyc => lkeyc($vm, $ip, Lkeyc::from_insn($insn), $sp),
+            Opcode::Skey => skey($vm, $ip, Skey::from_insn($insn), $sp),
+            Opcode::Skeyc => skeyc($vm, $ip, Skeyc::from_insn($insn), $sp),
+            Opcode::Lnil => lnil($vm, $ip, Lnil::from_insn($insn), $sp),
+            Opcode::Lsmi => lsmi($vm, $ip, Lsmi::from_insn($insn), $sp),
+            Opcode::Ltrue => ltrue($vm, $ip, Ltrue::from_insn($insn), $sp),
+            Opcode::Lfalse => lfalse($vm, $ip, Lfalse::from_insn($insn), $sp),
+            Opcode::Lint => lint($vm, $ip, Lint::from_insn($insn), $sp),
+            Opcode::Lnum => lnum($vm, $ip, Lnum::from_insn($insn), $sp),
+            Opcode::Lstr => lstr($vm, $ip, Lstr::from_insn($insn), $sp),
+            Opcode::Lclosure => lclosure($vm, $ip, Lclosure::from_insn($insn), $sp),
+            Opcode::Lfunc => lfunc($vm, $ip, Lfunc::from_insn($insn), $sp),
+            Opcode::Lhost => lhost($vm, $ip, Lhost::from_insn($insn), $sp),
+            Opcode::Llist => llist($vm, $ip, Llist::from_insn($insn), $sp),
+            Opcode::Ltable => ltable($vm, $ip, Ltable::from_insn($insn), $sp),
+            Opcode::Jmp => jmp($vm, $ip, Jmp::from_insn($insn), $sp),
+            Opcode::Forloop => forloop($vm, $ip, Forloop::from_insn($insn), $sp),
+            Opcode::Islt => islt($vm, $ip, Islt::from_insn($insn), $sp),
+            Opcode::Isle => isle($vm, $ip, Isle::from_insn($insn), $sp),
+            Opcode::Isgt => isgt($vm, $ip, Isgt::from_insn($insn), $sp),
+            Opcode::Isge => isge($vm, $ip, Isge::from_insn($insn), $sp),
+            Opcode::Iseq => iseq($vm, $ip, Iseq::from_insn($insn), $sp),
+            Opcode::Isne => isne($vm, $ip, Isne::from_insn($insn), $sp),
+            Opcode::Isnil => isnil($vm, $ip, Isnil::from_insn($insn), $sp),
+            Opcode::Isnotnil => isnotnil($vm, $ip, Isnotnil::from_insn($insn), $sp),
+            Opcode::Istrue => istrue($vm, $ip, Istrue::from_insn($insn), $sp),
+            Opcode::Isfalse => isfalse($vm, $ip, Isfalse::from_insn($insn), $sp),
+            Opcode::Iseqs => iseqs($vm, $ip, Iseqs::from_insn($insn), $sp),
+            Opcode::Isnes => isnes($vm, $ip, Isnes::from_insn($insn), $sp),
+            Opcode::Iseqi => iseqi($vm, $ip, Iseqi::from_insn($insn), $sp),
+            Opcode::Isnei => isnei($vm, $ip, Isnei::from_insn($insn), $sp),
+            Opcode::Iseqf => iseqf($vm, $ip, Iseqf::from_insn($insn), $sp),
+            Opcode::Isnef => isnef($vm, $ip, Isnef::from_insn($insn), $sp),
+            Opcode::Isltv => isltv($vm, $ip, Isltv::from_insn($insn), $sp),
+            Opcode::Islev => islev($vm, $ip, Islev::from_insn($insn), $sp),
+            Opcode::Isgtv => isgtv($vm, $ip, Isgtv::from_insn($insn), $sp),
+            Opcode::Isgev => isgev($vm, $ip, Isgev::from_insn($insn), $sp),
+            Opcode::Iseqv => iseqv($vm, $ip, Iseqv::from_insn($insn), $sp),
+            Opcode::Isnev => isnev($vm, $ip, Isnev::from_insn($insn), $sp),
+            Opcode::Addvv => addvv($vm, $ip, Addvv::from_insn($insn), $sp),
+            Opcode::Addvn => addvn($vm, $ip, Addvn::from_insn($insn), $sp),
+            Opcode::Addnv => addnv($vm, $ip, Addnv::from_insn($insn), $sp),
+            Opcode::Subvv => subvv($vm, $ip, Subvv::from_insn($insn), $sp),
+            Opcode::Subvn => subvn($vm, $ip, Subvn::from_insn($insn), $sp),
+            Opcode::Subnv => subnv($vm, $ip, Subnv::from_insn($insn), $sp),
+            Opcode::Mulvv => mulvv($vm, $ip, Mulvv::from_insn($insn), $sp),
+            Opcode::Mulvn => mulvn($vm, $ip, Mulvn::from_insn($insn), $sp),
+            Opcode::Mulnv => mulnv($vm, $ip, Mulnv::from_insn($insn), $sp),
+            Opcode::Divvv => divvv($vm, $ip, Divvv::from_insn($insn), $sp),
+            Opcode::Divvn => divvn($vm, $ip, Divvn::from_insn($insn), $sp),
+            Opcode::Divnv => divnv($vm, $ip, Divnv::from_insn($insn), $sp),
+            Opcode::Remvv => remvv($vm, $ip, Remvv::from_insn($insn), $sp),
+            Opcode::Remvn => remvn($vm, $ip, Remvn::from_insn($insn), $sp),
+            Opcode::Remnv => remnv($vm, $ip, Remnv::from_insn($insn), $sp),
+            Opcode::Unm => unm($vm, $ip, Unm::from_insn($insn), $sp),
+            Opcode::Not => not($vm, $ip, Not::from_insn($insn), $sp),
+            Opcode::Call => call($vm, $ip, Call::from_insn($insn), $sp),
+            Opcode::Fastcall => fastcall($vm, $ip, Fastcall::from_insn($insn), $sp),
+            Opcode::Hostcall => hostcall($vm, $ip, Hostcall::from_insn($insn), $sp),
+            Opcode::Import => import($vm, $ip, Import::from_insn($insn), $sp),
+            Opcode::Iter => iter($vm, $ip, Iter::from_insn($insn), $sp),
+            Opcode::Ret => ret($vm, $ip, Ret::from_insn($insn), $sp),
+            Opcode::Retv => retv($vm, $ip, Retv::from_insn($insn), $sp),
+            Opcode::Stop => stop($vm, $ip, Stop::from_insn($insn), $sp),
+        }
+    };
 }

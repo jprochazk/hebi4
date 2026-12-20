@@ -6,6 +6,7 @@ edition = "2024"
 [features]
 default = ["async"]
 async = ["dep:stackful"]
+tco = []
 
 [dependencies]
 logos = "0.15.0"

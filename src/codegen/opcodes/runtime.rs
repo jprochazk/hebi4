@@ -4,7 +4,9 @@ mod private {
 
 use core::ptr::NonNull;
 
-use super::{Control, JumpTable, Opcode, ValueRaw, VmState};
+#[cfg(feature = "tco")]
+use super::{Control, JumpTable, VmState};
+use super::{Opcode, ValueRaw};
 
 pub trait OperandPack: private::Sealed + Sized {}
 
@@ -27,6 +29,7 @@ impl Insn {
     }
 }
 
+#[cfg(feature = "tco")]
 #[derive(Clone, Copy)]
 #[repr(transparent)]
 pub struct Jt(pub(crate) NonNull<OpaqueHandler>);
@@ -35,6 +38,7 @@ pub struct Jt(pub(crate) NonNull<OpaqueHandler>);
 #[repr(transparent)]
 pub struct Lp(pub(crate) NonNull<ValueRaw>);
 
+#[cfg(feature = "tco")]
 const _: () = {
     use std::mem::align_of;
     assert!(align_of::<JumpTable>() == align_of::<[OpaqueHandler; 1]>());
@@ -223,28 +227,6 @@ impl From<i24> for u24 {
     }
 }
 
-macro_rules! jump_table {
-    {
-        $($op:ident),* $(,)?
-    } => {
-        JumpTable {
-            $($op: {
-                type __Operands = $crate::codegen::opcodes::__operands::$op;
-                const __OP: unsafe fn(&mut VmState, Ip, __Operands, Sp) -> Control = $op;
-
-                {
-                    unsafe fn $op(vm: &mut VmState, ip: Ip, args: Insn, sp: Sp) -> Control {
-                        let args: __Operands = core::mem::transmute(args);
-                        __OP(vm, ip, args, sp)
-                    }
-
-                    $op
-                }
-            }),*
-        }
-    };
-}
-
 /*
 NOTE: Order of handler parameters matters:
 We want `Insn` in a register with high-8-bits-of-low-16-bits monikers.
@@ -281,9 +263,9 @@ If we used any other registers, `a` couldn't be decoded with just a `mov`.
   though i'm pretty sure things are less fucked up over there
 */
 
-pub(crate) type Handler<Operands> = unsafe fn(&mut VmState, Ip, Operands, Sp) -> Control;
-
-pub(crate) type OpaqueHandler = unsafe fn(&mut VmState, Ip, Insn, Sp) -> Control;
+#[cfg(feature = "tco")]
+pub(crate) type OpaqueHandler =
+    unsafe extern "rust-preserve-none" fn(&mut VmState, Ip, Insn, Sp) -> Control;
 
 macro_rules! declare_operand_type {
     ($name:ident, $ty:ident, $fmt:literal) => {

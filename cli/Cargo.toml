@@ -7,6 +7,9 @@ edition = "2024"
 name = "hebi4"
 path = "src/main.rs"
 
+[features]
+tco = ["hebi4/tco"]
+
 [dependencies]
 argh = "0.1.13"
 hebi4 = { path = "../" }

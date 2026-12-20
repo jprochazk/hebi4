@@ -1,3 +1,6 @@
+#[cfg(all(feature = "tco", target_arch = "wasm32"))]
+compile_error!("the `tco` feature is not supported on wasm32");
+
 pub mod gc;
 
 pub mod value;
@@ -106,6 +109,7 @@ impl Lp {
     }
 }
 
+#[cfg(feature = "tco")]
 impl Jt {
     #[inline(always)]
     pub(crate) unsafe fn at(self, insn: Insn) -> OpaqueHandler {
@@ -582,92 +586,12 @@ macro_rules! vm_exit {
     }};
 }
 
-static JT: JumpTable = jump_table! {
-    nop,
-    mov,
-
-    lmvar,
-    smvar,
-    luv,
-    suv,
-    lidx,
-    lidxn,
-    sidx,
-    sidxn,
-    lkey,
-    lkeyc,
-    skey,
-    skeyc,
-
-    lnil,
-    lsmi,
-    ltrue,
-    lfalse,
-    lint,
-    lnum,
-    lstr,
-    lclosure,
-    lfunc,
-    lhost,
-    llist,
-    ltable,
-    jmp,
-    forloop,
-    islt,
-    isle,
-    isgt,
-    isge,
-    iseq,
-    isne,
-    isnil,
-    isnotnil,
-    istrue,
-    isfalse,
-    iseqs,
-    isnes,
-    iseqi,
-    isnei,
-    iseqf,
-    isnef,
-    isltv,
-    islev,
-    isgtv,
-    isgev,
-    iseqv,
-    isnev,
-    addvv,
-    addvn,
-    addnv,
-    subvv,
-    subvn,
-    subnv,
-    mulvv,
-    mulvn,
-    mulnv,
-    divvv,
-    divvn,
-    divnv,
-    remvv,
-    remvn,
-    remnv,
-    unm,
-    not,
-    call,
-    fastcall,
-    hostcall,
-    import,
-    iter,
-    ret,
-    retv,
-    stop,
-};
-
-#[cfg(not(any(debug_assertions, target_arch = "wasm32")))]
+#[cfg(feature = "tco")]
 #[derive(Debug, Clone, Copy)]
 #[repr(transparent)]
 pub(crate) struct Control(u8);
 
-#[cfg(not(any(debug_assertions, target_arch = "wasm32")))]
+#[cfg(feature = "tco")]
 impl Control {
     #[inline]
     fn stop() -> Control {
@@ -695,7 +619,7 @@ impl Control {
     }
 }
 
-#[cfg(any(debug_assertions, target_arch = "wasm32"))]
+#[cfg(not(feature = "tco"))]
 #[derive(Clone, Copy)]
 #[repr(C)]
 pub(crate) enum Control {
@@ -704,7 +628,7 @@ pub(crate) enum Control {
     Continue(Sp, Ip),
 }
 
-#[cfg(any(debug_assertions, target_arch = "wasm32"))]
+#[cfg(not(feature = "tco"))]
 impl Control {
     #[inline]
     fn stop() -> Control {
@@ -715,82 +639,93 @@ impl Control {
     pub(crate) fn error(code: VmError) -> Control {
         Control::Error(code)
     }
+}
 
-    #[inline]
-    fn is_error(self) -> bool {
-        if let Self::Error(code) = self {
-            true
-        } else {
-            false
+#[cfg(feature = "tco")]
+static JT: JumpTable = jump_table_all!();
+
+#[cfg(feature = "tco")]
+macro_rules! op_fn {
+    ($name:ident($vm:ident, $ip:ident, $args:ident: $ty:ident, $sp:ident) $body:block) => {
+        unsafe extern "rust-preserve-none" fn $name(
+            $vm: &mut VmState,
+            $ip: Ip,
+            __raw: Insn,
+            $sp: Sp,
+        ) -> Control {
+            let $args = $ty::from_insn(__raw);
+            $body
         }
-    }
+    };
 }
 
-/// Dispatch instruction at `ip`
-#[inline(always)]
-unsafe fn dispatch_current(vm: &mut VmState, ip: Ip, sp: Sp) -> Control {
-    #[cfg(any(debug_assertions, target_arch = "wasm32"))]
-    {
-        Control::Continue(sp, ip)
-    }
-
-    #[cfg(not(any(debug_assertions, target_arch = "wasm32")))]
-    {
-        let insn = ip.get();
-        let op = JT.as_ptr().at(insn);
-        op(vm, ip, insn, sp)
-    }
+#[cfg(not(feature = "tco"))]
+macro_rules! op_fn {
+    ($name:ident($vm:ident, $ip:ident, $args:ident: $ty:ident, $sp:ident) $body:block) => {
+        #[inline(always)]
+        unsafe fn $name($vm: &mut VmState, $ip: Ip, $args: $ty, $sp: Sp) -> Control $body
+    };
 }
 
-/// Dispatch instruction at `ip+1`
-#[inline(always)]
-unsafe fn dispatch_next(vm: &mut VmState, ip: Ip, sp: Sp) -> Control {
-    let ip = ip.next();
-    dispatch_current(vm, ip, sp)
+#[cfg(feature = "tco")]
+macro_rules! dispatch_current {
+    ($vm:expr, $ip:expr, $sp:expr) => {{
+        let __ip = $ip;
+        let __insn = __ip.get();
+        let __op = JT.as_ptr().at(__insn);
+        become __op($vm, __ip, __insn, $sp)
+    }};
 }
 
-#[inline(always)]
-unsafe fn nop(vm: &mut VmState, ip: Ip, args: Nop, sp: Sp) -> Control {
-    dispatch_next(vm, ip, sp)
+#[cfg(not(feature = "tco"))]
+macro_rules! dispatch_current {
+    ($vm:expr, $ip:expr, $sp:expr) => {{
+        let _ = $vm;
+        return Control::Continue($sp, $ip);
+    }};
 }
 
-#[inline(always)]
-unsafe fn mov(vm: &mut VmState, ip: Ip, args: Mov, sp: Sp) -> Control {
+macro_rules! dispatch_next {
+    ($vm:expr, $ip:expr, $sp:expr) => {
+        dispatch_current!($vm, $ip.next(), $sp)
+    };
+}
+
+op_fn!(nop(vm, ip, args: Nop, sp) {
+    dispatch_next!(vm, ip, sp)
+});
+
+op_fn!(mov(vm, ip, args: Mov, sp) {
     *sp.at(args.dst()) = *sp.at(args.src());
 
-    dispatch_next(vm, ip, sp)
-}
+    dispatch_next!(vm, ip, sp)
+});
 
-#[inline(always)]
-unsafe fn lmvar(vm: &mut VmState, ip: Ip, args: Lmvar, sp: Sp) -> Control {
+op_fn!(lmvar(vm, ip, args: Lmvar, sp) {
     *sp.at(args.dst()) = *vm.var_in_current_module(args.src());
 
-    dispatch_next(vm, ip, sp)
-}
+    dispatch_next!(vm, ip, sp)
+});
 
-#[inline(always)]
-unsafe fn smvar(vm: &mut VmState, ip: Ip, args: Smvar, sp: Sp) -> Control {
+op_fn!(smvar(vm, ip, args: Smvar, sp) {
     *vm.var_in_current_module(args.dst()) = *sp.at(args.src());
 
-    dispatch_next(vm, ip, sp)
-}
+    dispatch_next!(vm, ip, sp)
+});
 
-#[inline(always)]
-unsafe fn luv(vm: &mut VmState, ip: Ip, args: Luv, sp: Sp) -> Control {
+op_fn!(luv(vm, ip, args: Luv, sp) {
     *sp.at(args.dst()) = *vm.current_upvalues().at(args.src());
 
-    dispatch_next(vm, ip, sp)
-}
+    dispatch_next!(vm, ip, sp)
+});
 
-#[inline(always)]
-unsafe fn suv(vm: &mut VmState, ip: Ip, args: Suv, sp: Sp) -> Control {
+op_fn!(suv(vm, ip, args: Suv, sp) {
     *vm.current_upvalues().at(args.dst()) = *sp.at(args.src());
 
-    dispatch_next(vm, ip, sp)
-}
+    dispatch_next!(vm, ip, sp)
+});
 
-#[inline(always)]
-unsafe fn lidx(vm: &mut VmState, ip: Ip, args: Lidx, sp: Sp) -> Control {
+op_fn!(lidx(vm, ip, args: Lidx, sp) {
     let dst = sp.at(args.dst());
     let target = *sp.at(args.target());
     let idx = *sp.at(args.idx());
@@ -818,11 +753,10 @@ unsafe fn lidx(vm: &mut VmState, ip: Ip, args: Lidx, sp: Sp) -> Control {
         _ => return not_indexable_error(ip, vm),
     }
 
-    dispatch_next(vm, ip, sp)
-}
+    dispatch_next!(vm, ip, sp)
+});
 
-#[inline(always)]
-unsafe fn lidxn(vm: &mut VmState, ip: Ip, args: Lidxn, sp: Sp) -> Control {
+op_fn!(lidxn(vm, ip, args: Lidxn, sp) {
     let dst = sp.at(args.dst());
     let list = *sp.at(args.target());
     let idx = vm.current_literals().int_unchecked(args.idx()) as usize;
@@ -837,11 +771,10 @@ unsafe fn lidxn(vm: &mut VmState, ip: Ip, args: Lidxn, sp: Sp) -> Control {
 
     *dst = value;
 
-    dispatch_next(vm, ip, sp)
-}
+    dispatch_next!(vm, ip, sp)
+});
 
-#[inline(always)]
-unsafe fn sidx(vm: &mut VmState, ip: Ip, args: Sidx, sp: Sp) -> Control {
+op_fn!(sidx(vm, ip, args: Sidx, sp) {
     let target = *sp.at(args.target());
     let idx = *sp.at(args.idx());
     let src = *sp.at(args.src());
@@ -865,8 +798,8 @@ unsafe fn sidx(vm: &mut VmState, ip: Ip, args: Sidx, sp: Sp) -> Control {
         _ => return not_indexable_error(ip, vm),
     }
 
-    dispatch_next(vm, ip, sp)
-}
+    dispatch_next!(vm, ip, sp)
+});
 
 #[cold]
 unsafe fn not_indexable_error(ip: Ip, vm: &mut VmState) -> Control {
@@ -878,8 +811,7 @@ unsafe fn invalid_array_index_error(ip: Ip, vm: &mut VmState) -> Control {
     vm_exit!(vm, ip, InvalidArrayIndex);
 }
 
-#[inline(always)]
-unsafe fn sidxn(vm: &mut VmState, ip: Ip, args: Sidxn, sp: Sp) -> Control {
+op_fn!(sidxn(vm, ip, args: Sidxn, sp) {
     let list = *sp.at(args.target());
     let idx = vm.current_literals().int_unchecked(args.idx()) as usize;
     let src = *sp.at(args.src());
@@ -892,8 +824,8 @@ unsafe fn sidxn(vm: &mut VmState, ip: Ip, args: Sidxn, sp: Sp) -> Control {
         return index_out_of_bounds_error(ip, vm);
     }
 
-    dispatch_next(vm, ip, sp)
-}
+    dispatch_next!(vm, ip, sp)
+});
 
 #[cold]
 unsafe fn not_a_list_error(ip: Ip, vm: &mut VmState) -> Control {
@@ -905,8 +837,7 @@ unsafe fn index_out_of_bounds_error(ip: Ip, vm: &mut VmState) -> Control {
     vm_exit!(vm, ip, IndexOutOfBounds);
 }
 
-#[inline(always)]
-unsafe fn lkey(vm: &mut VmState, ip: Ip, args: Lkey, sp: Sp) -> Control {
+op_fn!(lkey(vm, ip, args: Lkey, sp) {
     let dst = sp.at(args.dst());
     let target = *sp.at(args.target());
     let key = *sp.at(args.key());
@@ -926,11 +857,10 @@ unsafe fn lkey(vm: &mut VmState, ip: Ip, args: Lkey, sp: Sp) -> Control {
 
     *dst = value;
 
-    dispatch_next(vm, ip, sp)
-}
+    dispatch_next!(vm, ip, sp)
+});
 
-#[inline(always)]
-unsafe fn lkeyc(vm: &mut VmState, ip: Ip, args: Lkeyc, sp: Sp) -> Control {
+op_fn!(lkeyc(vm, ip, args: Lkeyc, sp) {
     let dst = sp.at(args.dst());
     let target = *sp.at(args.target());
     let key_id = vm.current_literals().str_unchecked(args.key());
@@ -946,16 +876,15 @@ unsafe fn lkeyc(vm: &mut VmState, ip: Ip, args: Lkeyc, sp: Sp) -> Control {
 
     *dst = value;
 
-    dispatch_next(vm, ip, sp)
-}
+    dispatch_next!(vm, ip, sp)
+});
 
 #[cold]
 unsafe fn missing_key_error(ip: Ip, vm: &mut VmState) -> Control {
     vm_exit!(vm, ip, MissingKey);
 }
 
-#[inline(always)]
-unsafe fn skey(vm: &mut VmState, ip: Ip, args: Skey, sp: Sp) -> Control {
+op_fn!(skey(vm, ip, args: Skey, sp) {
     let target = *sp.at(args.target());
     let key = *sp.at(args.key());
     let src = *sp.at(args.src());
@@ -971,8 +900,8 @@ unsafe fn skey(vm: &mut VmState, ip: Ip, args: Skey, sp: Sp) -> Control {
     // TODO: inline caching
     Table::insert_raw(&mut vm.heap, table_id, key_id, src);
 
-    dispatch_next(vm, ip, sp)
-}
+    dispatch_next!(vm, ip, sp)
+});
 
 #[cold]
 unsafe fn not_a_table_error(ip: Ip, vm: &mut VmState) -> Control {
@@ -984,8 +913,7 @@ unsafe fn invalid_table_key_error(ip: Ip, vm: &mut VmState) -> Control {
     vm_exit!(vm, ip, InvalidTableKey);
 }
 
-#[inline(always)]
-unsafe fn skeyc(vm: &mut VmState, ip: Ip, args: Skeyc, sp: Sp) -> Control {
+op_fn!(skeyc(vm, ip, args: Skeyc, sp) {
     let target = *sp.at(args.target());
     let key_id = vm.current_literals().str_unchecked(args.key());
     let src = *sp.at(args.src());
@@ -997,60 +925,52 @@ unsafe fn skeyc(vm: &mut VmState, ip: Ip, args: Skeyc, sp: Sp) -> Control {
     // TODO: inline caching
     Table::insert_raw(&mut vm.heap, table_id, key_id, src);
 
-    dispatch_next(vm, ip, sp)
-}
+    dispatch_next!(vm, ip, sp)
+});
 
-#[inline(always)]
-unsafe fn lnil(vm: &mut VmState, ip: Ip, args: Lnil, sp: Sp) -> Control {
+op_fn!(lnil(vm, ip, args: Lnil, sp) {
     *sp.at(args.dst()) = ValueRaw::Nil;
 
-    dispatch_next(vm, ip, sp)
-}
+    dispatch_next!(vm, ip, sp)
+});
 
-#[inline(always)]
-unsafe fn lsmi(vm: &mut VmState, ip: Ip, args: Lsmi, sp: Sp) -> Control {
+op_fn!(lsmi(vm, ip, args: Lsmi, sp) {
     *sp.at(args.dst()) = ValueRaw::Int(args.v().get() as i64);
 
-    dispatch_next(vm, ip, sp)
-}
+    dispatch_next!(vm, ip, sp)
+});
 
-#[inline(always)]
-unsafe fn lint(vm: &mut VmState, ip: Ip, args: Lint, sp: Sp) -> Control {
+op_fn!(lint(vm, ip, args: Lint, sp) {
     *sp.at(args.dst()) = ValueRaw::Int(vm.current_literals().int_unchecked(args.id()));
 
-    dispatch_next(vm, ip, sp)
-}
+    dispatch_next!(vm, ip, sp)
+});
 
-#[inline(always)]
-unsafe fn lnum(vm: &mut VmState, ip: Ip, args: Lnum, sp: Sp) -> Control {
+op_fn!(lnum(vm, ip, args: Lnum, sp) {
     *sp.at(args.dst()) = ValueRaw::Float(vm.current_literals().float_unchecked(args.id()));
 
-    dispatch_next(vm, ip, sp)
-}
+    dispatch_next!(vm, ip, sp)
+});
 
-#[inline(always)]
-unsafe fn lstr(vm: &mut VmState, ip: Ip, args: Lstr, sp: Sp) -> Control {
+op_fn!(lstr(vm, ip, args: Lstr, sp) {
     *sp.at(args.dst()) = ValueRaw::Str(vm.current_literals().str_unchecked(args.id()));
 
-    dispatch_next(vm, ip, sp)
-}
+    dispatch_next!(vm, ip, sp)
+});
 
-#[inline(always)]
-unsafe fn ltrue(vm: &mut VmState, ip: Ip, args: Ltrue, sp: Sp) -> Control {
+op_fn!(ltrue(vm, ip, args: Ltrue, sp) {
     *sp.at(args.dst()) = ValueRaw::Bool(true);
 
-    dispatch_next(vm, ip, sp)
-}
+    dispatch_next!(vm, ip, sp)
+});
 
-#[inline(always)]
-unsafe fn lfalse(vm: &mut VmState, ip: Ip, args: Lfalse, sp: Sp) -> Control {
+op_fn!(lfalse(vm, ip, args: Lfalse, sp) {
     *sp.at(args.dst()) = ValueRaw::Bool(false);
 
-    dispatch_next(vm, ip, sp)
-}
+    dispatch_next!(vm, ip, sp)
+});
 
-#[inline(always)]
-unsafe fn lclosure(vm: &mut VmState, ip: Ip, args: Lclosure, sp: Sp) -> Control {
+op_fn!(lclosure(vm, ip, args: Lclosure, sp) {
     vm.maybe_gc();
 
     let dst = sp.at(args.dst());
@@ -1071,31 +991,28 @@ unsafe fn lclosure(vm: &mut VmState, ip: Ip, args: Lclosure, sp: Sp) -> Control 
 
     *dst = ValueRaw::Closure(closure_id);
 
-    dispatch_next(vm, ip, sp)
-}
+    dispatch_next!(vm, ip, sp)
+});
 
-#[inline(always)]
-unsafe fn lfunc(vm: &mut VmState, ip: Ip, args: Lfunc, sp: Sp) -> Control {
+op_fn!(lfunc(vm, ip, args: Lfunc, sp) {
     let dst = sp.at(args.dst());
     let func_id = vm.get_function_in_current_module(args.id());
 
     *dst = ValueRaw::Function(func_id);
 
-    dispatch_next(vm, ip, sp)
-}
+    dispatch_next!(vm, ip, sp)
+});
 
-#[inline(always)]
-unsafe fn lhost(vm: &mut VmState, ip: Ip, args: Lhost, sp: Sp) -> Control {
+op_fn!(lhost(vm, ip, args: Lhost, sp) {
     let dst = sp.at(args.dst());
     let func_id = vm.get_host_function(args.id());
 
     *dst = ValueRaw::HostFunction(func_id);
 
-    dispatch_next(vm, ip, sp)
-}
+    dispatch_next!(vm, ip, sp)
+});
 
-#[inline(always)]
-unsafe fn llist(vm: &mut VmState, ip: Ip, args: Llist, sp: Sp) -> Control {
+op_fn!(llist(vm, ip, args: Llist, sp) {
     vm.maybe_gc();
 
     let dst = sp.at(args.dst());
@@ -1105,11 +1022,10 @@ unsafe fn llist(vm: &mut VmState, ip: Ip, args: Llist, sp: Sp) -> Control {
 
     *dst = ValueRaw::List(list_id);
 
-    dispatch_next(vm, ip, sp)
-}
+    dispatch_next!(vm, ip, sp)
+});
 
-#[inline(always)]
-unsafe fn ltable(vm: &mut VmState, ip: Ip, args: Ltable, sp: Sp) -> Control {
+op_fn!(ltable(vm, ip, args: Ltable, sp) {
     vm.maybe_gc();
 
     let dst = sp.at(args.dst());
@@ -1119,18 +1035,16 @@ unsafe fn ltable(vm: &mut VmState, ip: Ip, args: Ltable, sp: Sp) -> Control {
 
     *dst = ValueRaw::Table(table_id);
 
-    dispatch_next(vm, ip, sp)
-}
+    dispatch_next!(vm, ip, sp)
+});
 
-#[inline(always)]
-unsafe fn jmp(vm: &mut VmState, ip: Ip, args: Jmp, sp: Sp) -> Control {
+op_fn!(jmp(vm, ip, args: Jmp, sp) {
     let ip = ip.offset(args.rel().sz());
 
-    dispatch_current(vm, ip, sp)
-}
+    dispatch_current!(vm, ip, sp)
+});
 
-#[inline(always)]
-unsafe fn forloop(vm: &mut VmState, ip: Ip, args: Forloop, sp: Sp) -> Control {
+op_fn!(forloop(vm, ip, args: Forloop, sp) {
     let dst = sp.at(args.dst());
 
     use ValueRaw::*;
@@ -1143,11 +1057,10 @@ unsafe fn forloop(vm: &mut VmState, ip: Ip, args: Forloop, sp: Sp) -> Control {
     }
 
     let ip = ip.offset(args.rel().sz());
-    dispatch_current(vm, ip, sp)
-}
+    dispatch_current!(vm, ip, sp)
+});
 
-#[inline(always)]
-unsafe fn isnil(vm: &mut VmState, ip: Ip, args: Isnil, sp: Sp) -> Control {
+op_fn!(isnil(vm, ip, args: Isnil, sp) {
     // isnil v
     // jmp offset
 
@@ -1155,16 +1068,15 @@ unsafe fn isnil(vm: &mut VmState, ip: Ip, args: Isnil, sp: Sp) -> Control {
     if matches!(v, ValueRaw::Nil) {
         // skip `jmp`
         let ip = ip.offset(2);
-        dispatch_current(vm, ip, sp)
+        dispatch_current!(vm, ip, sp)
     } else {
         // execute `jmp`
         let ip = ip.offset(1);
-        dispatch_current(vm, ip, sp)
+        dispatch_current!(vm, ip, sp)
     }
-}
+});
 
-#[inline(always)]
-unsafe fn isnotnil(vm: &mut VmState, ip: Ip, args: Isnotnil, sp: Sp) -> Control {
+op_fn!(isnotnil(vm, ip, args: Isnotnil, sp) {
     // isnotnil v
     // jmp offset
 
@@ -1172,16 +1084,15 @@ unsafe fn isnotnil(vm: &mut VmState, ip: Ip, args: Isnotnil, sp: Sp) -> Control 
     if !matches!(v, ValueRaw::Nil) {
         // skip `jmp`
         let ip = ip.offset(2);
-        dispatch_current(vm, ip, sp)
+        dispatch_current!(vm, ip, sp)
     } else {
         // execute `jmp`
         let ip = ip.offset(1);
-        dispatch_current(vm, ip, sp)
+        dispatch_current!(vm, ip, sp)
     }
-}
+});
 
-#[inline(always)]
-unsafe fn istrue(vm: &mut VmState, ip: Ip, args: Istrue, sp: Sp) -> Control {
+op_fn!(istrue(vm, ip, args: Istrue, sp) {
     // istrue v
     // jmp offset
 
@@ -1189,16 +1100,15 @@ unsafe fn istrue(vm: &mut VmState, ip: Ip, args: Istrue, sp: Sp) -> Control {
     if v.coerce_bool() {
         // skip `jmp`
         let ip = ip.offset(2);
-        dispatch_current(vm, ip, sp)
+        dispatch_current!(vm, ip, sp)
     } else {
         // execute `jmp`
         let ip = ip.offset(1);
-        dispatch_current(vm, ip, sp)
+        dispatch_current!(vm, ip, sp)
     }
-}
+});
 
-#[inline(always)]
-unsafe fn isfalse(vm: &mut VmState, ip: Ip, args: Isfalse, sp: Sp) -> Control {
+op_fn!(isfalse(vm, ip, args: Isfalse, sp) {
     // isfalse v
     // jmp offset
 
@@ -1206,16 +1116,15 @@ unsafe fn isfalse(vm: &mut VmState, ip: Ip, args: Isfalse, sp: Sp) -> Control {
     if !v.coerce_bool() {
         // skip `jmp`
         let ip = ip.offset(2);
-        dispatch_current(vm, ip, sp)
+        dispatch_current!(vm, ip, sp)
     } else {
         // execute `jmp`
         let ip = ip.offset(1);
-        dispatch_current(vm, ip, sp)
+        dispatch_current!(vm, ip, sp)
     }
-}
+});
 
-#[inline(always)]
-unsafe fn iseqs(vm: &mut VmState, ip: Ip, args: Iseqs, sp: Sp) -> Control {
+op_fn!(iseqs(vm, ip, args: Iseqs, sp) {
     // iseqs v
     // jmp offset
 
@@ -1226,22 +1135,21 @@ unsafe fn iseqs(vm: &mut VmState, ip: Ip, args: Iseqs, sp: Sp) -> Control {
     let ValueRaw::Str(lhs_id) = lhs else {
         // execute `jmp`
         let ip = ip.offset(1);
-        return dispatch_current(vm, ip, sp);
+        dispatch_current!(vm, ip, sp);
     };
 
     if vm.heap.get(lhs_id).as_str() == vm.heap.get(rhs_id).as_str() {
         // skip `jmp`
         let ip = ip.offset(2);
-        dispatch_current(vm, ip, sp)
+        dispatch_current!(vm, ip, sp)
     } else {
         // execute `jmp`
         let ip = ip.offset(1);
-        dispatch_current(vm, ip, sp)
+        dispatch_current!(vm, ip, sp)
     }
-}
+});
 
-#[inline(always)]
-unsafe fn isnes(vm: &mut VmState, ip: Ip, args: Isnes, sp: Sp) -> Control {
+op_fn!(isnes(vm, ip, args: Isnes, sp) {
     // isnes v
     // jmp offset
 
@@ -1252,22 +1160,21 @@ unsafe fn isnes(vm: &mut VmState, ip: Ip, args: Isnes, sp: Sp) -> Control {
     let ValueRaw::Str(lhs_id) = lhs else {
         // skip `jmp`
         let ip = ip.offset(2);
-        return dispatch_current(vm, ip, sp);
+        dispatch_current!(vm, ip, sp);
     };
 
     if vm.heap.get(lhs_id).as_str() != vm.heap.get(rhs_id).as_str() {
         // skip `jmp`
         let ip = ip.offset(2);
-        dispatch_current(vm, ip, sp)
+        dispatch_current!(vm, ip, sp)
     } else {
         // execute `jmp`
         let ip = ip.offset(1);
-        dispatch_current(vm, ip, sp)
+        dispatch_current!(vm, ip, sp)
     }
-}
+});
 
-#[inline(always)]
-unsafe fn iseqi(vm: &mut VmState, ip: Ip, args: Iseqi, sp: Sp) -> Control {
+op_fn!(iseqi(vm, ip, args: Iseqi, sp) {
     // iseqi v
     // jmp offset
 
@@ -1280,23 +1187,22 @@ unsafe fn iseqi(vm: &mut VmState, ip: Ip, args: Iseqi, sp: Sp) -> Control {
         _ => {
             // execute `jmp`
             let ip = ip.offset(1);
-            return dispatch_current(vm, ip, sp);
+            dispatch_current!(vm, ip, sp);
         }
     };
 
     if lhs == rhs {
         // skip `jmp`
         let ip = ip.offset(2);
-        dispatch_current(vm, ip, sp)
+        dispatch_current!(vm, ip, sp)
     } else {
         // execute `jmp`
         let ip = ip.offset(1);
-        dispatch_current(vm, ip, sp)
+        dispatch_current!(vm, ip, sp)
     }
-}
+});
 
-#[inline(always)]
-unsafe fn isnei(vm: &mut VmState, ip: Ip, args: Isnei, sp: Sp) -> Control {
+op_fn!(isnei(vm, ip, args: Isnei, sp) {
     // isnei v
     // jmp offset
 
@@ -1309,23 +1215,22 @@ unsafe fn isnei(vm: &mut VmState, ip: Ip, args: Isnei, sp: Sp) -> Control {
         _ => {
             // skip `jmp`
             let ip = ip.offset(2);
-            return dispatch_current(vm, ip, sp);
+            dispatch_current!(vm, ip, sp);
         }
     };
 
     if lhs != rhs {
         // skip `jmp`
         let ip = ip.offset(2);
-        dispatch_current(vm, ip, sp)
+        dispatch_current!(vm, ip, sp)
     } else {
         // execute `jmp`
         let ip = ip.offset(1);
-        dispatch_current(vm, ip, sp)
+        dispatch_current!(vm, ip, sp)
     }
-}
+});
 
-#[inline(always)]
-unsafe fn iseqf(vm: &mut VmState, ip: Ip, args: Iseqf, sp: Sp) -> Control {
+op_fn!(iseqf(vm, ip, args: Iseqf, sp) {
     // iseqf v
     // jmp offset
 
@@ -1338,23 +1243,22 @@ unsafe fn iseqf(vm: &mut VmState, ip: Ip, args: Iseqf, sp: Sp) -> Control {
         _ => {
             // execute `jmp`
             let ip = ip.offset(1);
-            return dispatch_current(vm, ip, sp);
+            dispatch_current!(vm, ip, sp);
         }
     };
 
     if lhs == rhs {
         // skip `jmp`
         let ip = ip.offset(2);
-        dispatch_current(vm, ip, sp)
+        dispatch_current!(vm, ip, sp)
     } else {
         // execute `jmp`
         let ip = ip.offset(1);
-        dispatch_current(vm, ip, sp)
+        dispatch_current!(vm, ip, sp)
     }
-}
+});
 
-#[inline(always)]
-unsafe fn isnef(vm: &mut VmState, ip: Ip, args: Isnef, sp: Sp) -> Control {
+op_fn!(isnef(vm, ip, args: Isnef, sp) {
     // isnef v
     // jmp offset
 
@@ -1367,20 +1271,20 @@ unsafe fn isnef(vm: &mut VmState, ip: Ip, args: Isnef, sp: Sp) -> Control {
         _ => {
             // skip `jmp`
             let ip = ip.offset(2);
-            return dispatch_current(vm, ip, sp);
+            dispatch_current!(vm, ip, sp);
         }
     };
 
     if lhs != rhs {
         // skip `jmp`
         let ip = ip.offset(2);
-        dispatch_current(vm, ip, sp)
+        dispatch_current!(vm, ip, sp)
     } else {
         // execute `jmp`
         let ip = ip.offset(1);
-        dispatch_current(vm, ip, sp)
+        dispatch_current!(vm, ip, sp)
     }
-}
+});
 
 macro_rules! try_compare {
     ($lhs:ident, $rhs:ident, $vm:ident, $ip:ident, $op:tt, fail:$fail:expr) => {{
@@ -1405,92 +1309,85 @@ macro_rules! try_compare {
     }};
 }
 
-#[inline(always)]
-unsafe fn islt(vm: &mut VmState, ip: Ip, args: Islt, sp: Sp) -> Control {
+op_fn!(islt(vm, ip, args: Islt, sp) {
     let lhs = *sp.at(args.lhs());
     let rhs = *sp.at(args.rhs());
 
     if try_compare!(lhs, rhs, vm, ip, <, fail:true) {
         let ip = ip.offset(2);
-        dispatch_current(vm, ip, sp)
+        dispatch_current!(vm, ip, sp)
     } else {
         let ip = ip.offset(1);
-        dispatch_current(vm, ip, sp)
+        dispatch_current!(vm, ip, sp)
     }
-}
+});
 
-#[inline(always)]
-unsafe fn isle(vm: &mut VmState, ip: Ip, args: Isle, sp: Sp) -> Control {
+op_fn!(isle(vm, ip, args: Isle, sp) {
     let lhs = *sp.at(args.lhs());
     let rhs = *sp.at(args.rhs());
 
     if try_compare!(lhs, rhs, vm, ip, <=, fail:true) {
         let ip = ip.offset(2);
-        dispatch_current(vm, ip, sp)
+        dispatch_current!(vm, ip, sp)
     } else {
         let ip = ip.offset(1);
-        dispatch_current(vm, ip, sp)
+        dispatch_current!(vm, ip, sp)
     }
-}
+});
 
-#[inline(always)]
-unsafe fn isgt(vm: &mut VmState, ip: Ip, args: Isgt, sp: Sp) -> Control {
+op_fn!(isgt(vm, ip, args: Isgt, sp) {
     let lhs = *sp.at(args.lhs());
     let rhs = *sp.at(args.rhs());
 
     if try_compare!(lhs, rhs, vm, ip, >, fail:true) {
         let ip = ip.offset(2);
-        dispatch_current(vm, ip, sp)
+        dispatch_current!(vm, ip, sp)
     } else {
         let ip = ip.offset(1);
-        dispatch_current(vm, ip, sp)
+        dispatch_current!(vm, ip, sp)
     }
-}
+});
 
-#[inline(always)]
-unsafe fn isge(vm: &mut VmState, ip: Ip, args: Isge, sp: Sp) -> Control {
+op_fn!(isge(vm, ip, args: Isge, sp) {
     let lhs = *sp.at(args.lhs());
     let rhs = *sp.at(args.rhs());
 
     if try_compare!(lhs, rhs, vm, ip, >=, fail:true) {
         let ip = ip.offset(2);
-        dispatch_current(vm, ip, sp)
+        dispatch_current!(vm, ip, sp)
     } else {
         let ip = ip.offset(1);
-        dispatch_current(vm, ip, sp)
+        dispatch_current!(vm, ip, sp)
     }
-}
+});
 
-#[inline(always)]
-unsafe fn iseq(vm: &mut VmState, ip: Ip, args: Iseq, sp: Sp) -> Control {
+op_fn!(iseq(vm, ip, args: Iseq, sp) {
     let lhs = *sp.at(args.lhs());
     let rhs = *sp.at(args.rhs());
 
     if try_compare!(lhs, rhs, vm, ip, ==, fail:false) {
         let ip = ip.offset(2);
-        dispatch_current(vm, ip, sp)
+        dispatch_current!(vm, ip, sp)
     } else {
         let ip = ip.offset(1);
-        dispatch_current(vm, ip, sp)
+        dispatch_current!(vm, ip, sp)
     }
-}
+});
 
-#[inline(always)]
-unsafe fn isne(vm: &mut VmState, ip: Ip, args: Isne, sp: Sp) -> Control {
+op_fn!(isne(vm, ip, args: Isne, sp) {
     let lhs = *sp.at(args.lhs());
     let rhs = *sp.at(args.rhs());
 
     if try_compare!(lhs, rhs, vm, ip, !=, fail:false) {
         let ip = ip.offset(2);
-        dispatch_current(vm, ip, sp)
+        dispatch_current!(vm, ip, sp)
     } else {
         let ip = ip.offset(1);
-        dispatch_current(vm, ip, sp)
+        dispatch_current!(vm, ip, sp)
     }
-}
+});
 
-#[inline(always)]
-unsafe fn isltv(vm: &mut VmState, ip: Ip, args: Isltv, sp: Sp) -> Control {
+op_fn!(isltv(vm, ip, args: Isltv, sp) {
     let dst = sp.at(args.dst());
     let lhs = *sp.at(args.lhs());
     let rhs = *sp.at(args.rhs());
@@ -1499,11 +1396,10 @@ unsafe fn isltv(vm: &mut VmState, ip: Ip, args: Isltv, sp: Sp) -> Control {
 
     *dst = ValueRaw::Bool(result);
 
-    dispatch_next(vm, ip, sp)
-}
+    dispatch_next!(vm, ip, sp)
+});
 
-#[inline(always)]
-unsafe fn islev(vm: &mut VmState, ip: Ip, args: Islev, sp: Sp) -> Control {
+op_fn!(islev(vm, ip, args: Islev, sp) {
     let dst = sp.at(args.dst());
     let lhs = *sp.at(args.lhs());
     let rhs = *sp.at(args.rhs());
@@ -1512,11 +1408,10 @@ unsafe fn islev(vm: &mut VmState, ip: Ip, args: Islev, sp: Sp) -> Control {
 
     *dst = ValueRaw::Bool(result);
 
-    dispatch_next(vm, ip, sp)
-}
+    dispatch_next!(vm, ip, sp)
+});
 
-#[inline(always)]
-unsafe fn isgtv(vm: &mut VmState, ip: Ip, args: Isgtv, sp: Sp) -> Control {
+op_fn!(isgtv(vm, ip, args: Isgtv, sp) {
     let dst = sp.at(args.dst());
     let lhs = *sp.at(args.lhs());
     let rhs = *sp.at(args.rhs());
@@ -1525,11 +1420,10 @@ unsafe fn isgtv(vm: &mut VmState, ip: Ip, args: Isgtv, sp: Sp) -> Control {
 
     *dst = ValueRaw::Bool(result);
 
-    dispatch_next(vm, ip, sp)
-}
+    dispatch_next!(vm, ip, sp)
+});
 
-#[inline(always)]
-unsafe fn isgev(vm: &mut VmState, ip: Ip, args: Isgev, sp: Sp) -> Control {
+op_fn!(isgev(vm, ip, args: Isgev, sp) {
     let dst = sp.at(args.dst());
     let lhs = *sp.at(args.lhs());
     let rhs = *sp.at(args.rhs());
@@ -1538,11 +1432,10 @@ unsafe fn isgev(vm: &mut VmState, ip: Ip, args: Isgev, sp: Sp) -> Control {
 
     *dst = ValueRaw::Bool(result);
 
-    dispatch_next(vm, ip, sp)
-}
+    dispatch_next!(vm, ip, sp)
+});
 
-#[inline(always)]
-unsafe fn iseqv(vm: &mut VmState, ip: Ip, args: Iseqv, sp: Sp) -> Control {
+op_fn!(iseqv(vm, ip, args: Iseqv, sp) {
     let dst = sp.at(args.dst());
     let lhs = *sp.at(args.lhs());
     let rhs = *sp.at(args.rhs());
@@ -1551,11 +1444,10 @@ unsafe fn iseqv(vm: &mut VmState, ip: Ip, args: Iseqv, sp: Sp) -> Control {
 
     *dst = ValueRaw::Bool(result);
 
-    dispatch_next(vm, ip, sp)
-}
+    dispatch_next!(vm, ip, sp)
+});
 
-#[inline(always)]
-unsafe fn isnev(vm: &mut VmState, ip: Ip, args: Isnev, sp: Sp) -> Control {
+op_fn!(isnev(vm, ip, args: Isnev, sp) {
     let dst = sp.at(args.dst());
     let lhs = *sp.at(args.lhs());
     let rhs = *sp.at(args.rhs());
@@ -1564,8 +1456,8 @@ unsafe fn isnev(vm: &mut VmState, ip: Ip, args: Isnev, sp: Sp) -> Control {
 
     *dst = ValueRaw::Bool(result);
 
-    dispatch_next(vm, ip, sp)
-}
+    dispatch_next!(vm, ip, sp)
+});
 
 macro_rules! try_arith_eval {
     ($dst:ident, $lhs:ident, $rhs:ident, $vm:ident, $ip:ident, $int_op:ident, $float_op:tt) => {
@@ -1590,104 +1482,95 @@ macro_rules! try_arith_eval {
     };
 }
 
-#[inline(always)]
-unsafe fn addvv(vm: &mut VmState, ip: Ip, args: Addvv, sp: Sp) -> Control {
+op_fn!(addvv(vm, ip, args: Addvv, sp) {
     let dst = sp.at(args.dst());
     let lhs = *sp.at(args.lhs());
     let rhs = *sp.at(args.rhs());
 
     try_arith_eval!(dst, lhs, rhs, vm, ip, wrapping_add, +);
 
-    dispatch_next(vm, ip, sp)
-}
+    dispatch_next!(vm, ip, sp)
+});
 
-#[inline(always)]
-unsafe fn addvn(vm: &mut VmState, ip: Ip, args: Addvn, sp: Sp) -> Control {
+op_fn!(addvn(vm, ip, args: Addvn, sp) {
     let dst = sp.at(args.dst());
     let lhs = *sp.at(args.lhs());
     let rhs = vm.current_literals().int_or_float_unchecked(args.rhs());
 
     try_arith_eval!(dst, lhs, rhs, vm, ip, wrapping_add, +);
 
-    dispatch_next(vm, ip, sp)
-}
+    dispatch_next!(vm, ip, sp)
+});
 
-#[inline(always)]
-unsafe fn addnv(vm: &mut VmState, ip: Ip, args: Addnv, sp: Sp) -> Control {
+op_fn!(addnv(vm, ip, args: Addnv, sp) {
     let dst = sp.at(args.dst());
     let lhs = vm.current_literals().int_or_float_unchecked(args.lhs());
     let rhs = *sp.at(args.rhs());
 
     try_arith_eval!(dst, lhs, rhs, vm, ip, wrapping_add, +);
 
-    dispatch_next(vm, ip, sp)
-}
+    dispatch_next!(vm, ip, sp)
+});
 
-#[inline(always)]
-unsafe fn subvv(vm: &mut VmState, ip: Ip, args: Subvv, sp: Sp) -> Control {
+op_fn!(subvv(vm, ip, args: Subvv, sp) {
     let dst = sp.at(args.dst());
     let lhs = *sp.at(args.lhs());
     let rhs = *sp.at(args.rhs());
 
     try_arith_eval!(dst, lhs, rhs, vm, ip, wrapping_sub, -);
 
-    dispatch_next(vm, ip, sp)
-}
+    dispatch_next!(vm, ip, sp)
+});
 
-#[inline(always)]
-unsafe fn subvn(vm: &mut VmState, ip: Ip, args: Subvn, sp: Sp) -> Control {
+op_fn!(subvn(vm, ip, args: Subvn, sp) {
     let dst = sp.at(args.dst());
     let lhs = *sp.at(args.lhs());
     let rhs = vm.current_literals().int_or_float_unchecked(args.rhs());
 
     try_arith_eval!(dst, lhs, rhs, vm, ip, wrapping_sub, -);
 
-    dispatch_next(vm, ip, sp)
-}
+    dispatch_next!(vm, ip, sp)
+});
 
-#[inline(always)]
-unsafe fn subnv(vm: &mut VmState, ip: Ip, args: Subnv, sp: Sp) -> Control {
+op_fn!(subnv(vm, ip, args: Subnv, sp) {
     let dst = sp.at(args.dst());
     let lhs = vm.current_literals().int_or_float_unchecked(args.lhs());
     let rhs = *sp.at(args.rhs());
 
     try_arith_eval!(dst, lhs, rhs, vm, ip, wrapping_sub, -);
 
-    dispatch_next(vm, ip, sp)
-}
+    dispatch_next!(vm, ip, sp)
+});
 
-#[inline(always)]
-unsafe fn mulvv(vm: &mut VmState, ip: Ip, args: Mulvv, sp: Sp) -> Control {
+op_fn!(mulvv(vm, ip, args: Mulvv, sp) {
     let dst = sp.at(args.dst());
     let lhs = *sp.at(args.lhs());
     let rhs = *sp.at(args.rhs());
 
     try_arith_eval!(dst, lhs, rhs, vm, ip, wrapping_mul, *);
 
-    dispatch_next(vm, ip, sp)
-}
+    dispatch_next!(vm, ip, sp)
+});
 
-#[inline(always)]
-unsafe fn mulvn(vm: &mut VmState, ip: Ip, args: Mulvn, sp: Sp) -> Control {
+op_fn!(mulvn(vm, ip, args: Mulvn, sp) {
     let dst = sp.at(args.dst());
     let lhs = *sp.at(args.lhs());
     let rhs = vm.current_literals().int_or_float_unchecked(args.rhs());
 
     try_arith_eval!(dst, lhs, rhs, vm, ip, wrapping_mul, *);
 
-    dispatch_next(vm, ip, sp)
-}
+    dispatch_next!(vm, ip, sp)
+});
 
-#[inline(always)]
-unsafe fn mulnv(vm: &mut VmState, ip: Ip, args: Mulnv, sp: Sp) -> Control {
+op_fn!(mulnv(vm, ip, args: Mulnv, sp) {
     let dst = sp.at(args.dst());
     let lhs = vm.current_literals().int_or_float_unchecked(args.lhs());
     let rhs = *sp.at(args.rhs());
 
     try_arith_eval!(dst, lhs, rhs, vm, ip, wrapping_mul, *);
 
-    dispatch_next(vm, ip, sp)
-}
+    dispatch_next!(vm, ip, sp)
+});
 
 macro_rules! try_div_eval {
     ($dst:ident, $lhs:ident, $rhs:ident, $vm:ident, $ip:ident) => {
@@ -1717,38 +1600,35 @@ macro_rules! try_div_eval {
     };
 }
 
-#[inline(always)]
-unsafe fn divvv(vm: &mut VmState, ip: Ip, args: Divvv, sp: Sp) -> Control {
+op_fn!(divvv(vm, ip, args: Divvv, sp) {
     let dst = sp.at(args.dst());
     let lhs = *sp.at(args.lhs());
     let rhs = *sp.at(args.rhs());
 
     try_div_eval!(dst, lhs, rhs, vm, ip);
 
-    dispatch_next(vm, ip, sp)
-}
+    dispatch_next!(vm, ip, sp)
+});
 
-#[inline(always)]
-unsafe fn divvn(vm: &mut VmState, ip: Ip, args: Divvn, sp: Sp) -> Control {
+op_fn!(divvn(vm, ip, args: Divvn, sp) {
     let dst = sp.at(args.dst());
     let lhs = *sp.at(args.lhs());
     let rhs = vm.current_literals().int_or_float_unchecked(args.rhs());
 
     try_div_eval!(dst, lhs, rhs, vm, ip);
 
-    dispatch_next(vm, ip, sp)
-}
+    dispatch_next!(vm, ip, sp)
+});
 
-#[inline(always)]
-unsafe fn divnv(vm: &mut VmState, ip: Ip, args: Divnv, sp: Sp) -> Control {
+op_fn!(divnv(vm, ip, args: Divnv, sp) {
     let dst = sp.at(args.dst());
     let lhs = vm.current_literals().int_or_float_unchecked(args.lhs());
     let rhs = *sp.at(args.rhs());
 
     try_div_eval!(dst, lhs, rhs, vm, ip);
 
-    dispatch_next(vm, ip, sp)
-}
+    dispatch_next!(vm, ip, sp)
+});
 
 macro_rules! try_rem_eval {
     ($dst:ident, $lhs:ident, $rhs:ident, $vm:ident, $ip:ident) => {
@@ -1778,41 +1658,37 @@ macro_rules! try_rem_eval {
     };
 }
 
-#[inline(always)]
-unsafe fn remvv(vm: &mut VmState, ip: Ip, args: Remvv, sp: Sp) -> Control {
+op_fn!(remvv(vm, ip, args: Remvv, sp) {
     let dst = sp.at(args.dst());
     let lhs = *sp.at(args.lhs());
     let rhs = *sp.at(args.rhs());
 
     try_rem_eval!(dst, lhs, rhs, vm, ip);
 
-    dispatch_next(vm, ip, sp)
-}
+    dispatch_next!(vm, ip, sp)
+});
 
-#[inline(always)]
-unsafe fn remvn(vm: &mut VmState, ip: Ip, args: Remvn, sp: Sp) -> Control {
+op_fn!(remvn(vm, ip, args: Remvn, sp) {
     let dst = sp.at(args.dst());
     let lhs = *sp.at(args.lhs());
     let rhs = vm.current_literals().int_or_float_unchecked(args.rhs());
 
     try_rem_eval!(dst, lhs, rhs, vm, ip);
 
-    dispatch_next(vm, ip, sp)
-}
+    dispatch_next!(vm, ip, sp)
+});
 
-#[inline(always)]
-unsafe fn remnv(vm: &mut VmState, ip: Ip, args: Remnv, sp: Sp) -> Control {
+op_fn!(remnv(vm, ip, args: Remnv, sp) {
     let dst = sp.at(args.dst());
     let lhs = vm.current_literals().int_or_float_unchecked(args.lhs());
     let rhs = *sp.at(args.rhs());
 
     try_rem_eval!(dst, lhs, rhs, vm, ip);
 
-    dispatch_next(vm, ip, sp)
-}
+    dispatch_next!(vm, ip, sp)
+});
 
-#[inline(always)]
-unsafe fn unm(vm: &mut VmState, ip: Ip, args: Unm, sp: Sp) -> Control {
+op_fn!(unm(vm, ip, args: Unm, sp) {
     let dst = sp.at(args.dst());
     let rhs = *sp.at(args.rhs());
 
@@ -1829,27 +1705,66 @@ unsafe fn unm(vm: &mut VmState, ip: Ip, args: Unm, sp: Sp) -> Control {
         }
     }
 
-    dispatch_next(vm, ip, sp)
-}
+    dispatch_next!(vm, ip, sp)
+});
 
-#[inline(always)]
-unsafe fn not(vm: &mut VmState, ip: Ip, args: Not, sp: Sp) -> Control {
+op_fn!(not(vm, ip, args: Not, sp) {
     let dst = sp.at(args.dst());
     let rhs = *sp.at(args.rhs());
 
     *dst = ValueRaw::Bool(!rhs.coerce_bool());
 
-    dispatch_next(vm, ip, sp)
-}
+    dispatch_next!(vm, ip, sp)
+});
 
-#[inline(always)]
-unsafe fn call(vm: &mut VmState, ip: Ip, args: Call, sp: Sp) -> Control {
+op_fn!(call(vm, ip, args: Call, sp) {
     let ret = args.dst();
     let callee = *sp.at(args.callee());
     let nargs = args.args().get();
 
-    do_generic_call(callee, ret, nargs, vm, sp, ip)
-}
+    // SAFETY: We're in the middle of executing bytecode, so current call frame is guaranteed
+    // to have a script callee.
+    let current_function = vm
+        .current_frame()
+        .callee
+        .into_script_func(&vm.heap)
+        .unwrap_unchecked();
+    let current_function_start = Function::code_raw(&vm.heap, current_function);
+    // Return addr points to the next instruction after the call instruction.
+    let return_addr = 1 + ip.offset_from_unsigned(current_function_start) as u32;
+
+    match callee {
+        ValueRaw::Function(func_id) => {
+            if vm.heap.get(func_id).nparams != nargs {
+                return arity_mismatch_error(ip, vm);
+            }
+
+            let (sp, ip) = prepare_call(func_id, ret, vm, return_addr);
+            dispatch_current!(vm, ip, sp)
+        }
+        ValueRaw::Closure(closure_id) => {
+            let func_id = vm.heap.get(closure_id).func;
+            if vm.heap.get(func_id).nparams != nargs {
+                return arity_mismatch_error(ip, vm);
+            }
+
+            let (sp, ip) = prepare_closure_call(closure_id, ret, vm, return_addr);
+            dispatch_current!(vm, ip, sp)
+        }
+        ValueRaw::HostFunction(host_id) => {
+            if vm.heap.get(host_id).arity != nargs {
+                return arity_mismatch_error(ip, vm);
+            }
+
+            let Ok((sp, ip)) = do_host_call(vm, host_id, ret, nargs, return_addr) else {
+                vm_exit!(vm, ip, Host);
+            };
+
+            dispatch_current!(vm, ip, sp)
+        }
+        _ => not_callable_error(ip, vm),
+    }
+});
 
 #[cold]
 unsafe fn arity_mismatch_error(ip: Ip, vm: &mut VmState) -> Control {
@@ -1861,8 +1776,7 @@ unsafe fn not_callable_error(ip: Ip, vm: &mut VmState) -> Control {
     vm_exit!(vm, ip, NotCallable)
 }
 
-#[inline(always)]
-unsafe fn fastcall(vm: &mut VmState, ip: Ip, args: Fastcall, sp: Sp) -> Control {
+op_fn!(fastcall(vm, ip, args: Fastcall, sp) {
     let ret = args.dst();
     let callee = vm.get_function_in_current_module(args.id());
 
@@ -1879,11 +1793,10 @@ unsafe fn fastcall(vm: &mut VmState, ip: Ip, args: Fastcall, sp: Sp) -> Control 
 
     let (sp, ip) = prepare_call(callee, ret, vm, return_addr);
 
-    dispatch_current(vm, ip, sp)
-}
+    dispatch_current!(vm, ip, sp)
+});
 
-#[inline(always)]
-unsafe fn hostcall(vm: &mut VmState, ip: Ip, args: Hostcall, sp: Sp) -> Control {
+op_fn!(hostcall(vm, ip, args: Hostcall, sp) {
     let ret = args.dst();
     let callee = vm.get_host_function(args.id());
 
@@ -1904,11 +1817,10 @@ unsafe fn hostcall(vm: &mut VmState, ip: Ip, args: Hostcall, sp: Sp) -> Control 
         vm_exit!(vm, ip, Host);
     };
 
-    dispatch_current(vm, ip, sp)
-}
+    dispatch_current!(vm, ip, sp)
+});
 
-#[inline(always)]
-unsafe fn import(vm: &mut VmState, ip: Ip, args: Import, sp: Sp) -> Control {
+op_fn!(import(vm, ip, args: Import, sp) {
     let info_id = vm.current_literals().import_proto_unchecked(args.id());
     let spec = vm.heap.get(info_id).spec;
     let Some(module_id) = vm.registry.get(&vm.heap, spec) else {
@@ -1919,12 +1831,12 @@ unsafe fn import(vm: &mut VmState, ip: Ip, args: Import, sp: Sp) -> Control {
         ImportBindings::Bare(ImportBinding::Reg(dst)) => {
             // load the whole module object
             *sp.at(*dst) = ValueRaw::NativeModuleProto(module_id);
-            return dispatch_next(vm, ip, sp);
+            dispatch_next!(vm, ip, sp);
         }
         ImportBindings::Bare(ImportBinding::Mvar(dst)) => {
             let dst = *dst;
             *vm.var_in_current_module(dst) = ValueRaw::NativeModuleProto(module_id);
-            return dispatch_next(vm, ip, sp);
+            dispatch_next!(vm, ip, sp);
         }
         ImportBindings::Named(items) => items.len(),
     };
@@ -1946,8 +1858,8 @@ unsafe fn import(vm: &mut VmState, ip: Ip, args: Import, sp: Sp) -> Control {
         }
     }
 
-    dispatch_next(vm, ip, sp)
-}
+    dispatch_next!(vm, ip, sp)
+});
 
 #[cold]
 unsafe fn module_not_found_error(ip: Ip, vm: &mut VmState) -> Control {
@@ -1959,8 +1871,7 @@ unsafe fn module_item_not_found_error(ip: Ip, vm: &mut VmState) -> Control {
     vm_exit!(vm, ip, ModuleItemNotFound);
 }
 
-#[inline(always)]
-unsafe fn iter(vm: &mut VmState, ip: Ip, args: Iter, sp: Sp) -> Control {
+op_fn!(iter(vm, ip, args: Iter, sp) {
     let dst = sp.at(args.dst());
     let target = *sp.at(args.target());
 
@@ -1991,26 +1902,24 @@ unsafe fn iter(vm: &mut VmState, ip: Ip, args: Iter, sp: Sp) -> Control {
         _ => return not_iterable_error(ip, vm),
     }
 
-    dispatch_next(vm, ip, sp)
-}
+    dispatch_next!(vm, ip, sp)
+});
 
 #[cold]
 unsafe fn not_iterable_error(ip: Ip, vm: &mut VmState) -> Control {
     vm_exit!(vm, ip, NotIterable);
 }
 
-#[inline(always)]
-unsafe fn ret(vm: &mut VmState, ip: Ip, args: Ret, sp: Sp) -> Control {
+op_fn!(ret(vm, ip, args: Ret, sp) {
     let (sp, ip) = match return_from_call(vm) {
         Some(v) => v,
         None => return Control::stop(),
     };
 
-    dispatch_current(vm, ip, sp)
-}
+    dispatch_current!(vm, ip, sp)
+});
 
-#[inline(always)]
-unsafe fn retv(vm: &mut VmState, ip: Ip, args: Retv, sp: Sp) -> Control {
+op_fn!(retv(vm, ip, args: Retv, sp) {
     *sp.ret() = *sp.at(args.src());
 
     let (sp, ip) = match return_from_call(vm) {
@@ -2018,66 +1927,12 @@ unsafe fn retv(vm: &mut VmState, ip: Ip, args: Retv, sp: Sp) -> Control {
         None => return Control::stop(),
     };
 
-    dispatch_current(vm, ip, sp)
-}
+    dispatch_current!(vm, ip, sp)
+});
 
-#[inline(always)]
-unsafe fn stop(vm: &mut VmState, ip: Ip, args: Stop, sp: Sp) -> Control {
+op_fn!(stop(vm, ip, args: Stop, sp) {
     Control::stop()
-}
-
-#[inline(always)]
-unsafe fn do_generic_call(
-    callee: ValueRaw,
-    ret: Reg,
-    nargs: u8,
-    vm: &mut VmState,
-    sp: Sp,
-    ip: Ip,
-) -> Control {
-    // SAFETY: We're in the middle of executing bytecode, so current call frame is guaranteed
-    // to have a script callee.
-    let current_function = vm
-        .current_frame()
-        .callee
-        .into_script_func(&vm.heap)
-        .unwrap_unchecked();
-    let current_function_start = Function::code_raw(&vm.heap, current_function);
-    // Return addr points to the next instruction after the call instruction.
-    let return_addr = 1 + ip.offset_from_unsigned(current_function_start) as u32;
-
-    match callee {
-        ValueRaw::Function(func_id) => {
-            if vm.heap.get(func_id).nparams != nargs {
-                return arity_mismatch_error(ip, vm);
-            }
-
-            let (sp, ip) = prepare_call(func_id, ret, vm, return_addr);
-            dispatch_current(vm, ip, sp)
-        }
-        ValueRaw::Closure(closure_id) => {
-            let func_id = vm.heap.get(closure_id).func;
-            if vm.heap.get(func_id).nparams != nargs {
-                return arity_mismatch_error(ip, vm);
-            }
-
-            let (sp, ip) = prepare_closure_call(closure_id, ret, vm, return_addr);
-            dispatch_current(vm, ip, sp)
-        }
-        ValueRaw::HostFunction(host_id) => {
-            if vm.heap.get(host_id).arity != nargs {
-                return arity_mismatch_error(ip, vm);
-            }
-
-            let Ok((sp, ip)) = do_host_call(vm, host_id, ret, nargs, return_addr) else {
-                vm_exit!(vm, ip, Host);
-            };
-
-            dispatch_current(vm, ip, sp)
-        }
-        _ => not_callable_error(ip, vm),
-    }
-}
+});
 
 /// Call procedure:
 /// 1. Grow stack if needed
@@ -2195,11 +2050,6 @@ unsafe fn do_host_call(
             Err(())
         }
     }
-}
-
-#[cold]
-unsafe fn host_error(vm: &mut VmState, ip: Ip) -> Control {
-    vm_exit!(vm, ip, Host)
 }
 
 /// If the stack does not have enough space, grow it.
@@ -2459,19 +2309,14 @@ impl Hebi {
 
 #[inline]
 unsafe fn dispatch_loop(vm: &mut VmState, ip: Ip, stack_base: usize) -> Result<ValueRaw, VmError> {
-    // In debug mode and Wasm, fall back to loop+match.
-    //
-    // Each instruction will return `Control::Continue`
-    // instead of tail-calling the next handler.
-    #[cfg(any(debug_assertions, target_arch = "wasm32"))]
+    #[cfg(not(feature = "tco"))]
     {
         let start_ip = ip;
-        let mut sp: Sp = vm.stack_at(stack_base);
-        let mut ip: Ip = ip;
+        let mut sp = vm.stack_at(stack_base);
+        let mut ip = ip;
 
         loop {
             let insn = ip.get();
-            let op = JT.as_ptr().at(insn);
             #[cfg(debug_assertions)]
             if option_env!("DEBUG_PRINT").is_some() {
                 eprintln!(
@@ -2480,24 +2325,25 @@ unsafe fn dispatch_loop(vm: &mut VmState, ip: Ip, stack_base: usize) -> Result<V
                     insn.into_enum()
                 );
             }
-            match op(vm, ip, insn, sp) {
-                Control::Stop => return Ok(*sp.ret()),
-                Control::Error(err) => return Err(err),
 
-                #[cfg(any(debug_assertions, target_arch = "wasm32"))]
+            match dispatch_match!(insn, vm, ip, sp) {
                 Control::Continue(new_sp, new_ip) => {
                     sp = new_sp;
                     ip = new_ip;
-                    continue;
                 }
+                // NOTE: stack may be reallocated; need to read it from `vm` again.
+                Control::Stop => return Ok(*vm.stack_at(stack_base).ret()),
+                Control::Error(err) => return Err(err),
             }
         }
     }
 
-    #[cfg(not(any(debug_assertions, target_arch = "wasm32")))]
+    #[cfg(feature = "tco")]
     {
         let sp = vm.stack_at(stack_base);
-        let ctrl = dispatch_current(vm, ip, sp);
+        let insn = ip.get();
+        let op = JT.as_ptr().at(insn);
+        let ctrl = op(vm, ip, insn, sp);
 
         if ctrl.is_error() {
             let err = ctrl.error_code();
@@ -2505,7 +2351,7 @@ unsafe fn dispatch_loop(vm: &mut VmState, ip: Ip, stack_base: usize) -> Result<V
         }
 
         // NOTE: stack may be reallocated; need to read it from `vm` again.
-        return Ok(*vm.stack_at(stack_base).ret());
+        Ok(*vm.stack_at(stack_base).ret())
     }
 }
 
