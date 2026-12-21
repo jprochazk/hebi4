@@ -12,16 +12,17 @@ if v != false { "err" } else { "ok" }
 OK
 .fn @main
   params 0
-  stack 2
+  stack 3
   .locals
     v = r1
   .code
   0  lfalse r1
-  1  istrue r1
-  2  jmp .L0
-  3  lstr r0, "err"
-  4  jmp .L1
+  1  lfalse r2
+  2  isne r1, r2
+  3  jmp .L0
+  4  lstr r0, "err"
+  5  jmp .L1
   .L0:
-  5  lstr r0, "ok"
+  6  lstr r0, "ok"
   .L1:
-  6  ret
+  7  ret

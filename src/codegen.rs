@@ -312,6 +312,7 @@ struct Upvalue<'a> {
     name: Cow<'a, str>,
     span: Span,
     info: UpvalueDescriptor,
+    mutability: Mutability,
 }
 
 struct Scope<'a> {
@@ -1115,6 +1116,7 @@ impl<'a> FunctionState<'a> {
         name: &'a str,
         info: UpvalueDescriptor,
         span: Span,
+        mutability: Mutability,
     ) -> Result<Uv> {
         debug_assert!(!self.upvalues.iter().any(|c| c.name == name));
 
@@ -1127,6 +1129,7 @@ impl<'a> FunctionState<'a> {
             name: name.into(),
             span,
             info,
+            mutability,
         });
         self.dbg.upvalues.push(module::Upvalue { span, info });
         Ok(uv)
@@ -1159,6 +1162,7 @@ impl<'a> FunctionState<'a> {
                 return Ok(Some(Symbol::Upvalue {
                     span: upvalue.span,
                     idx: unsafe { Uv::new_unchecked(idx as u8) },
+                    mutability: upvalue.mutability,
                 }));
             }
         }
@@ -1168,8 +1172,12 @@ impl<'a> FunctionState<'a> {
         if self.kind != TopLevelFn && name == self.name {
             // next time around this will be picked up by `resolve` above,
             // yielding the same upvalue
-            let id = self.declare_upvalue(name, UpvalueDescriptor::Rec, span)?;
-            return Ok(Some(Symbol::Upvalue { span, idx: id }));
+            let id = self.declare_upvalue(name, UpvalueDescriptor::Rec, span, Immutable)?;
+            return Ok(Some(Symbol::Upvalue {
+                span,
+                idx: id,
+                mutability: Immutable,
+            }));
         }
 
         Ok(None)
@@ -1283,7 +1291,11 @@ impl<'a> State<'a> {
             };
 
             match symbol {
-                Symbol::Local { reg, span, .. } => {
+                Symbol::Local {
+                    reg,
+                    span,
+                    mutability,
+                } => {
                     // Found a variable in the enclosing scope.
                     // Declare it as a upvalue in all functions up the stack,
                     // including current function:
@@ -1291,7 +1303,8 @@ impl<'a> State<'a> {
                     let mut idx = None;
                     for i in i + 1..self.func_stack.len() {
                         // This will fail if a function does not allow upvalues.
-                        let new_upvalue = self.func_stack[i].declare_upvalue(name, info, span)?;
+                        let new_upvalue =
+                            self.func_stack[i].declare_upvalue(name, info, span, mutability)?;
                         info = UpvalueDescriptor::Uv(new_upvalue);
                         idx = Some(new_upvalue);
                     }
@@ -1301,9 +1314,17 @@ impl<'a> State<'a> {
                         unreachable!("ICE: failed to get top-level upvalue index");
                     };
 
-                    return Ok(Some(Symbol::Upvalue { span, idx }));
+                    return Ok(Some(Symbol::Upvalue {
+                        span,
+                        idx,
+                        mutability,
+                    }));
                 }
-                Symbol::Upvalue { idx, span, .. } => {
+                Symbol::Upvalue {
+                    idx,
+                    span,
+                    mutability,
+                } => {
                     // Found a upvalue in the enclosing scope.
                     // Declare it as a upvalue in all functions up the stack,
                     // including current function:
@@ -1311,11 +1332,15 @@ impl<'a> State<'a> {
                     let mut idx = idx;
                     for i in i + 1..self.func_stack.len() {
                         // This will fail if a function does not allow upvalues.
-                        idx = self.func_stack[i].declare_upvalue(name, info, span)?;
+                        idx = self.func_stack[i].declare_upvalue(name, info, span, mutability)?;
                         info = UpvalueDescriptor::Uv(idx);
                     }
 
-                    return Ok(Some(Symbol::Upvalue { span, idx }));
+                    return Ok(Some(Symbol::Upvalue {
+                        span,
+                        idx,
+                        mutability,
+                    }));
                 }
                 Symbol::Function { .. } => {
                     // Found a function in the enclosing scope, return it as-is.
@@ -1443,6 +1468,7 @@ enum Symbol {
     Upvalue {
         span: Span,
         idx: Uv,
+        mutability: Mutability,
     },
     ModuleVar {
         span: Span,
@@ -1774,8 +1800,8 @@ fn emit_stmt_list<'a>(m: &mut State<'a>, list: NodeList<Stmt>) -> Result<()> {
                 }
                 ast::StmtKind::Import(node) => {
                     for item in node.items(m.ast) {
-                        let name = item.name(m.ast);
-                        try_insert_module_var!(name.get(m.ast), name.span(m.ast))?;
+                        let binding = item.alias(m.ast).unwrap_or_else(|| item.name(m.ast));
+                        try_insert_module_var!(binding.get(m.ast), binding.span(m.ast))?;
                     }
                 }
                 ast::StmtKind::ImportBare(node) => {
@@ -2221,14 +2247,15 @@ fn emit_stmt_import<'a>(m: &mut State<'a>, node: Import) -> Result<()> {
 
             let mut bindings = vec![in m.buf];
             for item in node.items(m.ast) {
-                let name = item.name(m.ast).get(m.ast);
+                let name_node = item.name(m.ast);
+                let name = name_node.get(m.ast);
                 let (alias, alias_span) = match item.alias(m.ast) {
                     Some(alias) => (alias.get(m.ast), alias.span(m.ast)),
-                    None => (name, Span::empty()),
+                    None => (name, name_node.span(m.ast)),
                 };
 
                 if m.is_top_level() {
-                    let id = m.expect_module_var(name).id;
+                    let id = m.expect_module_var(alias).id;
                     bindings.push((name.to_string(), ImportBinding::Mvar(id)))
                 } else {
                     let reg = m.declare_local(alias, alias_span, Immutable)?;
@@ -2587,21 +2614,26 @@ fn emit_if_cond_inner<'a>(
             //      specialized eq/ne instructions.
             // TODO(opt): add similar instructions for bounds checks.
             //            the operator must be swapped (e.g. `<` to `>`) when swapping operands!
-            let (lhs, rhs) = if op.is_eq() && !rhs.is_const() && lhs.is_const() {
-                (rhs, lhs)
-            } else {
-                (lhs, rhs)
+            let is_specialized_eq_const = |val: Value<'_>| {
+                matches!(
+                    val.kind,
+                    ValueKind::Nil | ValueKind::Int(_) | ValueKind::Float(_) | ValueKind::Str(_)
+                )
             };
+            let (lhs, rhs) =
+                if op.is_eq() && !is_specialized_eq_const(rhs) && is_specialized_eq_const(lhs) {
+                    (rhs, lhs)
+                } else {
+                    (lhs, rhs)
+                };
 
             let lhs = value_to_reg_reuse(m, lhs, dst)?;
-            let insn = if op.is_eq() && rhs.is_const() {
+            if op.is_eq() && is_specialized_eq_const(rhs) {
                 use ValueKind as V;
 
-                match (op, negated) {
+                let insn = match (op, negated) {
                     (Op::Eq, false) | (Op::Ne, true) => match rhs.kind {
                         V::Nil => asm::isnil(lhs),
-                        V::Bool(true) => asm::istrue(lhs),
-                        V::Bool(false) => asm::isfalse(lhs),
                         V::Int(v) => asm::iseqi(lhs, f!(m).literals.i64(v, rhs_span)?),
                         V::Float(v) => asm::iseqf(lhs, f!(m).literals.f64(v, rhs_span)?),
                         V::Str(v) => asm::iseqs(lhs, f!(m).literals.str(v, rhs_span)?),
@@ -2609,31 +2641,42 @@ fn emit_if_cond_inner<'a>(
                     },
                     (Op::Ne, false) | (Op::Eq, true) => match rhs.kind {
                         V::Nil => asm::isnotnil(lhs),
-                        V::Bool(true) => asm::isfalse(lhs),
-                        V::Bool(false) => asm::istrue(lhs),
                         V::Int(v) => asm::isnei(lhs, f!(m).literals.i64(v, rhs_span)?),
                         V::Float(v) => asm::isnef(lhs, f!(m).literals.f64(v, rhs_span)?),
                         V::Str(v) => asm::isnes(lhs, f!(m).literals.str(v, rhs_span)?),
                         _ => unreachable!("ICE: non-const value in rhs of const eq path"),
                     },
                     _ => unreachable!("ICE: non-eq op in eq op path"),
-                }
+                };
+                m.emit(insn, span);
             } else {
                 let rhs = value_to_reg(m, rhs)?;
-                let insn = match (op, negated) {
-                    (Op::Eq, false) | (Op::Ne, true) => asm::iseq(lhs, rhs),
-                    (Op::Ne, false) | (Op::Eq, true) => asm::isne(lhs, rhs),
-                    (Op::Gt, false) | (Op::Le, true) => asm::isgt(lhs, rhs),
-                    (Op::Ge, false) | (Op::Lt, true) => asm::isge(lhs, rhs),
-                    (Op::Lt, false) | (Op::Ge, true) => asm::islt(lhs, rhs),
-                    (Op::Le, false) | (Op::Gt, true) => asm::isle(lhs, rhs),
-                    _ => unreachable!("ICE: non-comparison in if cond comparison path"),
-                };
+                if negated && !op.is_eq() {
+                    // Negating an ordering comparison cannot flip the operator because NaN
+                    // makes both `<` and `>=` false.
+                    let cmp = match op {
+                        Op::Gt => asm::isgtv(dst, lhs, rhs),
+                        Op::Ge => asm::isgev(dst, lhs, rhs),
+                        Op::Lt => asm::isltv(dst, lhs, rhs),
+                        Op::Le => asm::islev(dst, lhs, rhs),
+                        _ => unreachable!("ICE: non-ordering op in negated ordering path"),
+                    };
+                    m.emit(cmp, span);
+                    m.emit(asm::isfalse(dst), span);
+                } else {
+                    let insn = match (op, negated) {
+                        (Op::Eq, false) | (Op::Ne, true) => asm::iseq(lhs, rhs),
+                        (Op::Ne, false) | (Op::Eq, true) => asm::isne(lhs, rhs),
+                        (Op::Gt, false) => asm::isgt(lhs, rhs),
+                        (Op::Ge, false) => asm::isge(lhs, rhs),
+                        (Op::Lt, false) => asm::islt(lhs, rhs),
+                        (Op::Le, false) => asm::isle(lhs, rhs),
+                        _ => unreachable!("ICE: non-comparison in if cond comparison path"),
+                    };
+                    m.emit(insn, span);
+                }
                 free_reg(m, rhs);
-                insn
-            };
-
-            m.emit(insn, span);
+            }
 
             if lhs != dst {
                 free_reg(m, lhs);
@@ -2845,7 +2888,9 @@ fn eval_expr_set_var<'a>(
 
     if set.op(m.ast) == ast::AssignOp::None {
         match symbol {
-            Symbol::Local { mutability, .. } if mutability != Mutable => {
+            Symbol::Local { mutability, .. } | Symbol::Upvalue { mutability, .. }
+                if mutability != Mutable =>
+            {
                 return error_span("cannot assign to immutable binding", span).into();
             }
             Symbol::Local { reg, .. } => {
@@ -2876,7 +2921,9 @@ fn eval_expr_set_var<'a>(
     let id = match symbol {
         // when adding other symbols, remember to error out here,
         // only local variables may be assigned to
-        Symbol::Local { mutability, .. } if mutability != Mutable => {
+        Symbol::Local { mutability, .. } | Symbol::Upvalue { mutability, .. }
+            if mutability != Mutable =>
+        {
             return error_span("cannot assign to immutable binding", span).into();
         }
         Symbol::Local { reg, .. } => Id::Reg(reg),
@@ -3608,7 +3655,7 @@ fn const_eval_expr_infix_comparison<'a>(
     let (nil_op, int_op, flt_op, bool_op, str_op): (
         fn((), ()) -> bool,
         fn(i64, i64) -> bool,
-        fn(f64n, f64n) -> bool,
+        fn(f64, f64) -> bool,
         fn(bool, bool) -> bool,
         fn(&str, &str) -> bool,
     ) = match op {
@@ -3626,9 +3673,9 @@ fn const_eval_expr_infix_comparison<'a>(
         (V::Nil, V::Nil) => Value::bool(nil_op((), ()), span),
         (V::Bool(lhs), V::Bool(rhs)) => Value::bool(bool_op(lhs, rhs), span),
         (V::Int(lhs), V::Int(rhs)) => Value::bool(int_op(lhs, rhs), span),
-        (V::Float(lhs), V::Float(rhs)) => Value::bool(flt_op(lhs, rhs), span),
-        (V::Float(lhs), V::Int(rhs)) => Value::bool(flt_op(lhs, f64n::new(rhs as f64)), span),
-        (V::Int(lhs), V::Float(rhs)) => Value::bool(flt_op(f64n::new(lhs as f64), rhs), span),
+        (V::Float(lhs), V::Float(rhs)) => Value::bool(flt_op(lhs.get(), rhs.get()), span),
+        (V::Float(lhs), V::Int(rhs)) => Value::bool(flt_op(lhs.get(), rhs as f64), span),
+        (V::Int(lhs), V::Float(rhs)) => Value::bool(flt_op(lhs as f64, rhs.get()), span),
         (V::Str(lhs), V::Str(rhs)) => Value::bool(str_op(lhs, rhs), span),
         _ => {
             return error_span(

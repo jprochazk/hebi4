@@ -126,7 +126,7 @@ macro_rules! roundtrip_u24_op {
 
 /// Float which can't hold a NaN.
 #[allow(non_camel_case_types)]
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct f64n(u64);
 
 impl f64n {

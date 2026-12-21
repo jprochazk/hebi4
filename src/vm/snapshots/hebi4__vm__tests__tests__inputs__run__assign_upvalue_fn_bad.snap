@@ -1,0 +1,16 @@
+---
+source: src/vm/tests.rs
+expression: snapshot
+---
+SOURCE
+do {
+fn g() {}
+let f = fn() {
+  g = 1
+}
+}
+
+PANIC
+cannot assign to immutable binding
+4 |    g = 1
+  |    ^^^^^

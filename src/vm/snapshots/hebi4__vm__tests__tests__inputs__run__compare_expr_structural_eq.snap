@@ -1,0 +1,35 @@
+---
+source: src/vm/tests.rs
+expression: snapshot
+---
+SOURCE
+do {
+fn noop() {}
+let list_cycle = []
+append(list_cycle, list_cycle)
+let table_cycle = {}
+table_cycle.self = table_cycle
+
+let out = [
+  [1, [2, 3]] == [1, [2, 3]],
+  [1, 2] != [1, 3],
+  [1] == [1, 2],
+  [1] == [1.0],
+  {a: 1, b: [2]} == {b: [2], a: 1},
+  {a: 1} != {a: 2},
+  {a: 1} == {b: 1},
+  noop == noop,
+  noop != noop,
+  noop == nil,
+  noop != nil,
+  try(fn() { list_cycle == list_cycle }),
+  try(fn() { list_cycle != list_cycle }),
+  try(fn() { table_cycle == table_cycle }),
+  try(fn() { if list_cycle == list_cycle { 1 } else { 0 } }),
+  try(fn() { if list_cycle != list_cycle { 1 } else { 0 } }),
+]
+out
+}
+
+OK
+[Bool(true), Bool(true), Bool(false), Bool(true), Bool(true), Bool(true), Bool(false), Bool(false), Bool(true), Bool(false), Bool(true), "error (368..392): maximum recursion depth exceeded", "error (410..434): maximum recursion depth exceeded", "error (452..478): maximum recursion depth exceeded", "error (499..523): maximum recursion depth exceeded", "error (561..585): maximum recursion depth exceeded"]

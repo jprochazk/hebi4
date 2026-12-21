@@ -27,7 +27,7 @@ fn f(input) {
 f(["L1", "R1", "L1"])
 
 ERROR
-not a table
+not a table or module
 18 |      s.x += parse_int(parts[1])
    |      ^^^^^^^^^^^^^^^^^^^^^^^^^^
 

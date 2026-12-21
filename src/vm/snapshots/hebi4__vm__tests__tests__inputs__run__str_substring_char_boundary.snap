@@ -1,0 +1,11 @@
+---
+source: src/vm/tests.rs
+expression: snapshot
+---
+SOURCE
+do {
+type_name(try(fn() { substr("é", 0, 1) }))
+}
+
+OK
+"Str"

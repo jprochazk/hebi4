@@ -528,7 +528,10 @@ pub enum VmError {
     InvalidArrayIndex,
     IndexOutOfBounds,
     NotATable,
+    NotATableOrModule,
     InvalidTableKey,
+    InvalidModuleKey,
+    CannotModifyModule,
     MissingKey,
     NotIndexable,
     ArityMismatch,
@@ -536,6 +539,7 @@ pub enum VmError {
     ModuleNotFound,
     ModuleItemNotFound,
     NotIterable,
+    RecursionLimit,
 
     Host,
 }
@@ -567,7 +571,10 @@ impl VmError {
             Self::InvalidArrayIndex => error_span("value is not a valid array index", span),
             Self::IndexOutOfBounds => error_span("index out of bounds", span),
             Self::NotATable => error_span("not a table", span),
+            Self::NotATableOrModule => error_span("not a table or module", span),
             Self::InvalidTableKey => error_span("value is not a valid table key", span),
+            Self::InvalidModuleKey => error_span("value is not a valid module key", span),
+            Self::CannotModifyModule => error_span("cannot modify module", span),
             Self::MissingKey => error_span("missing key", span),
             Self::NotIndexable => error_span("this value cannot be indexed", span),
             Self::ArityMismatch => error_span("invalid number of arguments", span),
@@ -575,6 +582,7 @@ impl VmError {
             Self::ModuleNotFound => error_span("module with this name does not exist", span),
             Self::ModuleItemNotFound => error_span("module has no such item", span),
             Self::NotIterable => error_span("value is not an iterator or iterable", span),
+            Self::RecursionLimit => error_span("maximum recursion depth exceeded", span),
 
             Self::Host => error_span("<host error>", span),
         }
@@ -793,6 +801,15 @@ op_fn!(lidx(vm, ip, args: Lidx, sp, lp) {
             };
             value
         }
+        ValueRaw::NativeModuleProto(module_id) => {
+            let ValueRaw::Str(key_id) = idx else {
+                return invalid_module_key_error(ip, vm);
+            };
+            let Some(func_id) = vm.heap.get(module_id).get(vm.heap.get(key_id).as_str()) else {
+                return module_item_not_found_error(ip, vm);
+            };
+            ValueRaw::HostFunction(func_id)
+        }
         _ => return not_indexable_error(ip, vm),
     };
 
@@ -839,6 +856,7 @@ op_fn!(sidx(vm, ip, args: Sidx, sp, lp) {
             // TODO: inline caching
             Table::insert_raw(&mut vm.heap, table_id, key_id, src);
         }
+        ValueRaw::NativeModuleProto(_) => return cannot_modify_module_error(ip, vm),
         _ => return not_indexable_error(ip, vm),
     }
 
@@ -885,17 +903,27 @@ op_fn!(lkey(vm, ip, args: Lkey, sp, lp) {
     let target = unsafe { sp.get(args.target()) };
     let key = unsafe { sp.get(args.key()) };
 
-    let ValueRaw::Table(table_id) = target else {
-        return not_a_table_error(ip, vm);
-    };
-
-    let ValueRaw::Str(key_id) = key else {
-        return invalid_table_key_error(ip, vm);
-    };
-
-    // TODO: inline caching
-    let Some(value) = vm.heap.get(table_id).get_raw(&vm.heap, key_id) else {
-        return missing_key_error(ip, vm);
+    let value = match target {
+        ValueRaw::Table(table_id) => {
+            let ValueRaw::Str(key_id) = key else {
+                return invalid_table_key_error(ip, vm);
+            };
+            // TODO: inline caching
+            let Some(value) = vm.heap.get(table_id).get_raw(&vm.heap, key_id) else {
+                return missing_key_error(ip, vm);
+            };
+            value
+        }
+        ValueRaw::NativeModuleProto(module_id) => {
+            let ValueRaw::Str(key_id) = key else {
+                return invalid_module_key_error(ip, vm);
+            };
+            let Some(func_id) = vm.heap.get(module_id).get(vm.heap.get(key_id).as_str()) else {
+                return module_item_not_found_error(ip, vm);
+            };
+            ValueRaw::HostFunction(func_id)
+        }
+        _ => return not_a_table_or_module_error(ip, vm),
     };
 
     unsafe { sp.set(args.dst(), value) };
@@ -907,13 +935,21 @@ op_fn!(lkeyc(vm, ip, args: Lkeyc, sp, lp) {
     let target = unsafe { sp.get(args.target()) };
     let key_id = unsafe { lp.str_unchecked(args.key()) };
 
-    let ValueRaw::Table(table_id) = target else {
-        return not_a_table_error(ip, vm);
-    };
-
-    // TODO: inline caching
-    let Some(value) = vm.heap.get(table_id).get_raw(&vm.heap, key_id) else {
-        return missing_key_error(ip, vm);
+    let value = match target {
+        ValueRaw::Table(table_id) => {
+            // TODO: inline caching
+            let Some(value) = vm.heap.get(table_id).get_raw(&vm.heap, key_id) else {
+                return missing_key_error(ip, vm);
+            };
+            value
+        }
+        ValueRaw::NativeModuleProto(module_id) => {
+            let Some(func_id) = vm.heap.get(module_id).get(vm.heap.get(key_id).as_str()) else {
+                return module_item_not_found_error(ip, vm);
+            };
+            ValueRaw::HostFunction(func_id)
+        }
+        _ => return not_a_table_or_module_error(ip, vm),
     };
 
     unsafe { sp.set(args.dst(), value) };
@@ -926,13 +962,30 @@ fn missing_key_error(ip: Ip, vm: &mut VmState) -> Control {
     vm_exit!(vm, ip, MissingKey);
 }
 
+#[cold]
+fn not_a_table_or_module_error(ip: Ip, vm: &mut VmState) -> Control {
+    vm_exit!(vm, ip, NotATableOrModule);
+}
+
+#[cold]
+fn invalid_module_key_error(ip: Ip, vm: &mut VmState) -> Control {
+    vm_exit!(vm, ip, InvalidModuleKey);
+}
+
+#[cold]
+fn cannot_modify_module_error(ip: Ip, vm: &mut VmState) -> Control {
+    vm_exit!(vm, ip, CannotModifyModule);
+}
+
 op_fn!(skey(vm, ip, args: Skey, sp, lp) {
     let target = unsafe { sp.get(args.target()) };
     let key = unsafe { sp.get(args.key()) };
     let src = unsafe { sp.get(args.src()) };
 
-    let ValueRaw::Table(table_id) = target else {
-        return not_a_table_error(ip, vm);
+    let table_id = match target {
+        ValueRaw::Table(table_id) => table_id,
+        ValueRaw::NativeModuleProto(_) => return cannot_modify_module_error(ip, vm),
+        _ => return not_a_table_error(ip, vm),
     };
 
     let ValueRaw::Str(key_id) = key else {
@@ -960,8 +1013,10 @@ op_fn!(skeyc(vm, ip, args: Skeyc, sp, lp) {
     let key_id = unsafe { lp.str_unchecked(args.key()) };
     let src = unsafe { sp.get(args.src()) };
 
-    let ValueRaw::Table(table_id) = target else {
-        return not_a_table_error(ip, vm);
+    let table_id = match target {
+        ValueRaw::Table(table_id) => table_id,
+        ValueRaw::NativeModuleProto(_) => return cannot_modify_module_error(ip, vm),
+        _ => return not_a_table_error(ip, vm),
     };
 
     // TODO: inline caching
@@ -1168,7 +1223,7 @@ op_fn!(iseqi(vm, ip, args: Iseqi, sp, lp) {
 
     let cond = match lhs {
         ValueRaw::Int(v) => v == rhs,
-        ValueRaw::Float(v) => (v as i64) == rhs,
+        ValueRaw::Float(v) => v == (rhs as f64),
         _ => false,
     };
     dispatch_branch!(vm, ip, sp, lp, cond)
@@ -1183,7 +1238,7 @@ op_fn!(isnei(vm, ip, args: Isnei, sp, lp) {
 
     let cond = match lhs {
         ValueRaw::Int(v) => v != rhs,
-        ValueRaw::Float(v) => (v as i64) != rhs,
+        ValueRaw::Float(v) => v != (rhs as f64),
         _ => true,
     };
     dispatch_branch!(vm, ip, sp, lp, cond)
@@ -1219,8 +1274,87 @@ op_fn!(isnef(vm, ip, args: Isnef, sp, lp) {
     dispatch_branch!(vm, ip, sp, lp, cond)
 });
 
+pub(crate) const MAX_TRAVERSAL_DEPTH: usize = 64;
+
+#[inline]
+pub(crate) fn values_eq(heap: &Heap, lhs: ValueRaw, rhs: ValueRaw) -> Option<bool> {
+    values_eq_depth(heap, lhs, rhs, 0)
+}
+
+#[inline]
+fn values_eq_depth(heap: &Heap, lhs: ValueRaw, rhs: ValueRaw, depth: usize) -> Option<bool> {
+    use ValueRaw::*;
+    match (lhs, rhs) {
+        (Nil, Nil) => Some(true),
+        (Bool(lhs), Bool(rhs)) => Some(lhs == rhs),
+        (Int(lhs), Int(rhs)) => Some(lhs == rhs),
+        (Float(lhs), Float(rhs)) => Some(lhs == rhs),
+        (Float(lhs), Int(rhs)) => Some(lhs == (rhs as f64)),
+        (Int(lhs), Float(rhs)) => Some((lhs as f64) == rhs),
+        (Str(lhs), Str(rhs)) => Some(heap.get(lhs).as_str() == heap.get(rhs).as_str()),
+        (List(lhs), List(rhs)) => values_eq_list(heap, lhs, rhs, depth),
+        (Table(lhs), Table(rhs)) => values_eq_table(heap, lhs, rhs, depth),
+        _ => Some(false),
+    }
+}
+
+#[cold]
+fn values_eq_list(heap: &Heap, lhs_id: Id<List>, rhs_id: Id<List>, depth: usize) -> Option<bool> {
+    if depth >= MAX_TRAVERSAL_DEPTH {
+        return None;
+    }
+
+    let lhs_items = &heap.get(lhs_id).items;
+    let rhs_items = &heap.get(rhs_id).items;
+    if lhs_items.len() != rhs_items.len() {
+        return Some(false);
+    }
+
+    for (&lhs_item, &rhs_item) in lhs_items.iter().zip(rhs_items.iter()) {
+        if !values_eq_depth(heap, lhs_item, rhs_item, depth + 1)? {
+            return Some(false);
+        }
+    }
+
+    Some(true)
+}
+
+#[cold]
+fn values_eq_table(
+    heap: &Heap,
+    lhs_id: Id<Table>,
+    rhs_id: Id<Table>,
+    depth: usize,
+) -> Option<bool> {
+    if depth >= MAX_TRAVERSAL_DEPTH {
+        return None;
+    }
+
+    let lhs_table = heap.get(lhs_id);
+    let rhs_table = heap.get(rhs_id);
+    if lhs_table.len() != rhs_table.len() {
+        return Some(false);
+    }
+
+    for &(key_id, lhs_val) in &lhs_table.kv {
+        let Some(rhs_val) = rhs_table.get_raw(heap, key_id) else {
+            return Some(false);
+        };
+        if !values_eq_depth(heap, lhs_val, rhs_val, depth + 1)? {
+            return Some(false);
+        }
+    }
+
+    Some(true)
+}
+
+#[cold]
+fn recursion_limit_error(ip: Ip, vm: &mut VmState) -> Control {
+    vm_exit!(vm, ip, RecursionLimit);
+}
+
 macro_rules! try_compare {
-    ($lhs:ident, $rhs:ident, $vm:ident, $ip:ident, $op:tt, fail:$fail:expr) => {{
+    ($lhs:ident, $rhs:ident, $vm:ident, $ip:ident, $op:tt) => {{
         use ValueRaw::*;
         match ($lhs, $rhs) {
             (Nil, Nil) => () $op (),
@@ -1233,11 +1367,7 @@ macro_rules! try_compare {
                 // TODO: string interning
                 $vm.heap.get(lhs).as_str() $op $vm.heap.get(rhs).as_str()
             }
-            _ => if $fail {
-                vm_exit!($vm, $ip, CmpTypeError)
-            } else {
-                false
-            },
+            _ => vm_exit!($vm, $ip, CmpTypeError),
         }
     }};
 }
@@ -1246,49 +1376,55 @@ op_fn!(islt(vm, ip, args: Islt, sp, lp) {
     let lhs = unsafe { sp.get(args.lhs()) };
     let rhs = unsafe { sp.get(args.rhs()) };
 
-    dispatch_branch!(vm, ip, sp, lp, try_compare!(lhs, rhs, vm, ip, <, fail:true))
+    dispatch_branch!(vm, ip, sp, lp, try_compare!(lhs, rhs, vm, ip, <))
 });
 
 op_fn!(isle(vm, ip, args: Isle, sp, lp) {
     let lhs = unsafe { sp.get(args.lhs()) };
     let rhs = unsafe { sp.get(args.rhs()) };
 
-    dispatch_branch!(vm, ip, sp, lp, try_compare!(lhs, rhs, vm, ip, <=, fail:true))
+    dispatch_branch!(vm, ip, sp, lp, try_compare!(lhs, rhs, vm, ip, <=))
 });
 
 op_fn!(isgt(vm, ip, args: Isgt, sp, lp) {
     let lhs = unsafe { sp.get(args.lhs()) };
     let rhs = unsafe { sp.get(args.rhs()) };
 
-    dispatch_branch!(vm, ip, sp, lp, try_compare!(lhs, rhs, vm, ip, >, fail:true))
+    dispatch_branch!(vm, ip, sp, lp, try_compare!(lhs, rhs, vm, ip, >))
 });
 
 op_fn!(isge(vm, ip, args: Isge, sp, lp) {
     let lhs = unsafe { sp.get(args.lhs()) };
     let rhs = unsafe { sp.get(args.rhs()) };
 
-    dispatch_branch!(vm, ip, sp, lp, try_compare!(lhs, rhs, vm, ip, >=, fail:true))
+    dispatch_branch!(vm, ip, sp, lp, try_compare!(lhs, rhs, vm, ip, >=))
 });
 
 op_fn!(iseq(vm, ip, args: Iseq, sp, lp) {
     let lhs = unsafe { sp.get(args.lhs()) };
     let rhs = unsafe { sp.get(args.rhs()) };
 
-    dispatch_branch!(vm, ip, sp, lp, try_compare!(lhs, rhs, vm, ip, ==, fail:false))
+    let Some(cond) = values_eq(&vm.heap, lhs, rhs) else {
+        return recursion_limit_error(ip, vm);
+    };
+    dispatch_branch!(vm, ip, sp, lp, cond)
 });
 
 op_fn!(isne(vm, ip, args: Isne, sp, lp) {
     let lhs = unsafe { sp.get(args.lhs()) };
     let rhs = unsafe { sp.get(args.rhs()) };
 
-    dispatch_branch!(vm, ip, sp, lp, try_compare!(lhs, rhs, vm, ip, !=, fail:false))
+    let Some(cond) = values_eq(&vm.heap, lhs, rhs) else {
+        return recursion_limit_error(ip, vm);
+    };
+    dispatch_branch!(vm, ip, sp, lp, !cond)
 });
 
 op_fn!(isltv(vm, ip, args: Isltv, sp, lp) {
     let lhs = unsafe { sp.get(args.lhs()) };
     let rhs = unsafe { sp.get(args.rhs()) };
 
-    let result = try_compare!(lhs, rhs, vm, ip, <, fail:true);
+    let result = try_compare!(lhs, rhs, vm, ip, <);
     unsafe { sp.set(args.dst(), ValueRaw::Bool(result)) };
 
     dispatch_next!(vm, ip, sp, lp)
@@ -1298,7 +1434,7 @@ op_fn!(islev(vm, ip, args: Islev, sp, lp) {
     let lhs = unsafe { sp.get(args.lhs()) };
     let rhs = unsafe { sp.get(args.rhs()) };
 
-    let result = try_compare!(lhs, rhs, vm, ip, <=, fail:true);
+    let result = try_compare!(lhs, rhs, vm, ip, <=);
     unsafe { sp.set(args.dst(), ValueRaw::Bool(result)) };
 
     dispatch_next!(vm, ip, sp, lp)
@@ -1308,7 +1444,7 @@ op_fn!(isgtv(vm, ip, args: Isgtv, sp, lp) {
     let lhs = unsafe { sp.get(args.lhs()) };
     let rhs = unsafe { sp.get(args.rhs()) };
 
-    let result = try_compare!(lhs, rhs, vm, ip, >, fail:true);
+    let result = try_compare!(lhs, rhs, vm, ip, >);
     unsafe { sp.set(args.dst(), ValueRaw::Bool(result)) };
 
     dispatch_next!(vm, ip, sp, lp)
@@ -1318,7 +1454,7 @@ op_fn!(isgev(vm, ip, args: Isgev, sp, lp) {
     let lhs = unsafe { sp.get(args.lhs()) };
     let rhs = unsafe { sp.get(args.rhs()) };
 
-    let result = try_compare!(lhs, rhs, vm, ip, >=, fail:true);
+    let result = try_compare!(lhs, rhs, vm, ip, >=);
     unsafe { sp.set(args.dst(), ValueRaw::Bool(result)) };
 
     dispatch_next!(vm, ip, sp, lp)
@@ -1328,7 +1464,9 @@ op_fn!(iseqv(vm, ip, args: Iseqv, sp, lp) {
     let lhs = unsafe { sp.get(args.lhs()) };
     let rhs = unsafe { sp.get(args.rhs()) };
 
-    let result = try_compare!(lhs, rhs, vm, ip, ==, fail:false);
+    let Some(result) = values_eq(&vm.heap, lhs, rhs) else {
+        return recursion_limit_error(ip, vm);
+    };
     unsafe { sp.set(args.dst(), ValueRaw::Bool(result)) };
 
     dispatch_next!(vm, ip, sp, lp)
@@ -1338,8 +1476,10 @@ op_fn!(isnev(vm, ip, args: Isnev, sp, lp) {
     let lhs = unsafe { sp.get(args.lhs()) };
     let rhs = unsafe { sp.get(args.rhs()) };
 
-    let result = try_compare!(lhs, rhs, vm, ip, !=, fail:false);
-    unsafe { sp.set(args.dst(), ValueRaw::Bool(result)) };
+    let Some(result) = values_eq(&vm.heap, lhs, rhs) else {
+        return recursion_limit_error(ip, vm);
+    };
+    unsafe { sp.set(args.dst(), ValueRaw::Bool(!result)) };
 
     dispatch_next!(vm, ip, sp, lp)
 });

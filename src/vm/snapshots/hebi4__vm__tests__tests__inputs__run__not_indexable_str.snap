@@ -9,7 +9,7 @@ v["a"]
 }
 
 ERROR
-not a table
+not a table or module
 3 |  v["a"]
   |  ^^^^^^
 

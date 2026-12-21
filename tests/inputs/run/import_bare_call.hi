@@ -1,0 +1,4 @@
+//module
+import test
+
+test.foo()

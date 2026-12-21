@@ -989,11 +989,13 @@ fn parse_str(p: &mut State, _: &Bump) -> Result<Spanned<ast::Str>> {
     let value = match escape::unescape(value) {
         Ok(value) => value,
         Err(err) => {
-            return error_span(
-                "invalid escape",
-                span.start() + err.pos - 1..span.start() + err.pos + 2,
-            )
-            .into();
+            let start = span.start() + 1 + err.pos;
+            let escaped_len = value[err.pos + 1..]
+                .chars()
+                .next()
+                .map_or(0, char::len_utf8);
+            let end = start + 1 + escaped_len;
+            return error_span("invalid escape", start..end).into();
         }
     };
     let id = p.ast.intern_str(value.as_ref());

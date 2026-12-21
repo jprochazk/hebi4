@@ -36,27 +36,31 @@ OK
   .L0:
    8  islt r1, r2
    9  jmp .L1
-  10  isge r1, r2
-  11  jmp .L2
+  10  isltv r4, r1, r2
+  11  isfalse r4
+  12  jmp .L2
   .L1:
-  12  jmp .L3
+  13  jmp .L3
   .L2:
-  13  add r3, r3, 1
+  14  add r3, r3, 1
   .L3:
-  14  isge r1, r2
-  15  jmp .L4
-  16  islt r1, r2
-  17  jmp .L5
-  .L4:
-  18  add r3, r3, 1
+  15  isltv r4, r1, r2
+  16  isfalse r4
+  17  jmp .L4
+  18  islt r1, r2
   19  jmp .L5
+  .L4:
+  20  add r3, r3, 1
+  21  jmp .L5
   .L5:
-  20  isge r1, r2
-  21  jmp .L6
-  22  isge r1, r2
-  23  jmp .L6
-  24  jmp .L7
+  22  isltv r4, r1, r2
+  23  isfalse r4
+  24  jmp .L6
+  25  isltv r4, r1, r2
+  26  isfalse r4
+  27  jmp .L6
+  28  jmp .L7
   .L6:
-  25  add r3, r3, 1
+  29  add r3, r3, 1
   .L7:
-  26  retv r3
+  30  retv r3

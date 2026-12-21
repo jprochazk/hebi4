@@ -1,0 +1,12 @@
+---
+source: src/vm/tests.rs
+expression: snapshot
+---
+SOURCE
+do {
+let out = [-1.0 < 1.0, 0.0 == -0.0]
+out
+}
+
+OK
+[Bool(true), Bool(true)]

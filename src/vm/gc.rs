@@ -1,6 +1,7 @@
 pub(crate) mod slab;
 
 use std::{
+    cell::RefCell,
     fmt,
     marker::PhantomData,
     ops::{Deref, DerefMut},
@@ -12,11 +13,14 @@ pub(crate) use slab::{Id, Slab};
 
 use crate::{
     module::Value,
-    vm::value::{
-        Closure, ExternAny, Function, List, ModuleProto, Str, StringHasher, Table, ValueRaw,
-        closure::ClosureProto,
-        host_function::HostFunction,
-        module::{ImportProto, NativeModuleProto},
+    vm::{
+        MAX_TRAVERSAL_DEPTH,
+        value::{
+            Closure, ExternAny, Function, List, ModuleProto, Str, StringHasher, Table, ValueRaw,
+            closure::ClosureProto,
+            host_function::HostFunction,
+            module::{ImportProto, NativeModuleProto},
+        },
     },
 };
 
@@ -1405,6 +1409,24 @@ impl<'h> DebugValue<'h> {
 
 impl fmt::Debug for DebugValue<'_> {
     fn fmt(&self, fmt: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let active = RefCell::new(Vec::new());
+        DebugValueInner {
+            heap: self.heap,
+            value: self.value,
+            active: &active,
+        }
+        .fmt(fmt)
+    }
+}
+
+struct DebugValueInner<'h, 'v> {
+    heap: &'h Heap,
+    value: ValueRaw,
+    active: &'v RefCell<Vec<AnyId>>,
+}
+
+impl fmt::Debug for DebugValueInner<'_, '_> {
+    fn fmt(&self, fmt: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self.value {
             ValueRaw::Nil => fmt.write_str("Nil"),
             ValueRaw::Bool(val) => fmt.debug_tuple("Bool").field(&val).finish(),
@@ -1412,21 +1434,49 @@ impl fmt::Debug for DebugValue<'_> {
             ValueRaw::Float(val) => fmt.debug_tuple("Float").field(&val).finish(),
             ValueRaw::Str(id) => fmt::Debug::fmt(self.heap.get(id).as_str(), fmt),
             ValueRaw::List(id) => {
+                let any = AnyId::List(id);
+                {
+                    let mut stack = self.active.borrow_mut();
+                    if stack.contains(&any) || stack.len() >= MAX_TRAVERSAL_DEPTH {
+                        return fmt.write_str("[...]");
+                    }
+                    stack.push(any);
+                }
                 let mut list = fmt.debug_list();
                 for item in &self.heap.get(id).items {
-                    list.entry(&DebugValue::new(self.heap, *item));
+                    list.entry(&DebugValueInner {
+                        heap: self.heap,
+                        value: *item,
+                        active: self.active,
+                    });
                 }
-                list.finish()
+                let result = list.finish();
+                self.active.borrow_mut().pop();
+                result
             }
             ValueRaw::Table(id) => {
+                let any = AnyId::Table(id);
+                {
+                    let mut stack = self.active.borrow_mut();
+                    if stack.contains(&any) || stack.len() >= MAX_TRAVERSAL_DEPTH {
+                        return fmt.write_str("{...}");
+                    }
+                    stack.push(any);
+                }
                 let mut map = fmt.debug_map();
                 for (key, value) in &self.heap.get(id).kv {
                     map.entry(
-                        &DebugValue::new(self.heap, ValueRaw::Str(*key)),
-                        &DebugValue::new(self.heap, *value),
+                        &self.heap.get(*key).as_str(),
+                        &DebugValueInner {
+                            heap: self.heap,
+                            value: *value,
+                            active: self.active,
+                        },
                     );
                 }
-                map.finish()
+                let result = map.finish();
+                self.active.borrow_mut().pop();
+                result
             }
             ValueRaw::Function(id) => {
                 let func = self.heap.get(id);

@@ -1,0 +1,3 @@
+let a = nil
+let b = 1
+if a == b or false { "err" } else { "ok" }

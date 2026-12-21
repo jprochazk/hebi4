@@ -1,0 +1,15 @@
+---
+source: src/vm/tests.rs
+expression: snapshot
+---
+SOURCE
+do {
+let s = "x"
+let i = 1
+let n = nil
+let out = [s != n, i != s, n != i]
+out
+}
+
+OK
+[Bool(true), Bool(true), Bool(true)]

@@ -39,3 +39,15 @@ fn parser(path: &Path) {
         eprintln!("{snapshot}");
     }
 }
+
+#[test]
+fn invalid_escape_at_start() {
+    let src = r#""\q""#;
+    let err = parse(&tokenize(src))
+        .err()
+        .expect("invalid escape should not parse");
+    let _ = err.render(src).to_string();
+
+    #[cfg(not(miri))]
+    insta::assert_snapshot!(err.message());
+}

@@ -1,0 +1,6 @@
+let i = 1
+let n = nil
+let a = if i == true { "err" } else { "ok" }
+let b = if n == false { "err" } else { "ok" }
+let out = [a, b]
+out

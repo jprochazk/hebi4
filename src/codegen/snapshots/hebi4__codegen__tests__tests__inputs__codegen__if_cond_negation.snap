@@ -25,26 +25,30 @@ OK
   .code
    0  lsmi r1, 0
    1  lsmi r2, 1
-   2  isge r1, r2
-   3  jmp .L0
+   2  isltv r3, r1, r2
+   3  isfalse r3
+   4  jmp .L0
   .L0:
-   4  isle r1, r2
-   5  jmp .L1
+   5  isgtv r3, r1, r2
+   6  isfalse r3
+   7  jmp .L1
   .L1:
-   6  isgt r1, r2
-   7  jmp .L2
+   8  islev r3, r1, r2
+   9  isfalse r3
+  10  jmp .L2
   .L2:
-   8  islt r1, r2
-   9  jmp .L3
+  11  isgev r3, r1, r2
+  12  isfalse r3
+  13  jmp .L3
   .L3:
-  10  isne r1, r2
-  11  jmp .L4
+  14  isne r1, r2
+  15  jmp .L4
   .L4:
-  12  iseq r1, r2
-  13  jmp .L5
-  14  lnil r0
-  15  jmp .L6
+  16  iseq r1, r2
+  17  jmp .L5
+  18  lnil r0
+  19  jmp .L6
   .L5:
-  16  lnil r0
+  20  lnil r0
   .L6:
-  17  ret
+  21  ret

@@ -1,0 +1,3 @@
+let a = [1]
+let out = [a == a, a != a]
+out

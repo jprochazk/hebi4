@@ -30,12 +30,13 @@ pub fn strip_prefix<'a>(
     text: Local<'a, Str>,
     with: Local<'a, Str>,
 ) -> Local<'a, Str> {
-    let suffix = match text.as_ref(cx).as_str().find(with.as_ref(cx).as_str()) {
-        Some(prefix_start) => {
-            let prefix_len = with.as_ref(cx).len();
-            text.as_ref(cx).as_str()[prefix_start + prefix_len..].to_owned()
-        }
-        None => return text,
+    let Some(suffix) = text
+        .as_ref(cx)
+        .as_str()
+        .strip_prefix(with.as_ref(cx).as_str())
+        .map(str::to_owned)
+    else {
+        return text;
     };
 
     Str::new(cx, suffix)
@@ -80,8 +81,10 @@ pub fn substr<'a>(
     }
 
     let start = normalize_index::<true>(at, str_ref.len())?;
-    let end = (start + len as usize).min(str_ref.len());
-    let substring = str_ref.as_str()[start..end].to_owned();
+    let end = start.saturating_add(len as usize).min(str_ref.len());
+    let Some(substring) = str_ref.as_str().get(start..end).map(str::to_owned) else {
+        return Err(error("index is not a char boundary"));
+    };
 
     Ok(Str::new(cx, substring))
 }

@@ -22,8 +22,8 @@ DISASM:
   params 0
   stack 7
   .locals
-     = r1
-     = r2
+    bar_new = r1
+    foo_value = r2
     bar = r3
   .code
   0  import l0   ; {import "test3", n=2}

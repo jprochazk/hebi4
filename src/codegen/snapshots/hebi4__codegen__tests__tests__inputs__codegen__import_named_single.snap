@@ -12,7 +12,7 @@ OK
   params 0
   stack 2
   .locals
-     = r1
+    read_file = r1
   .code
   0  import l0   ; {import "fs", n=1}
   1  lnil r0

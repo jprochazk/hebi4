@@ -1,0 +1,5 @@
+let s = "x"
+let i = 1
+let n = nil
+let out = [s != n, i != s, n != i]
+out

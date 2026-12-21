@@ -20,15 +20,16 @@ OK
     a = r1
     b = r2
   .code
-  0  lsmi r1, 0
-  1  lsmi r2, 1
-  2  isge r1, r2
-  3  jmp .L0
-  4  isge r2, r1
-  5  jmp .L1
+   0  lsmi r1, 0
+   1  lsmi r2, 1
+   2  isltv r0, r1, r2
+   3  isfalse r0
+   4  jmp .L0
+   5  isge r2, r1
+   6  jmp .L1
   .L0:
-  6  lsmi r0, 0
-  7  ret
+   7  lsmi r0, 0
+   8  ret
   .L1:
-  8  lnil r0
-  9  ret
+   9  lnil r0
+  10  ret

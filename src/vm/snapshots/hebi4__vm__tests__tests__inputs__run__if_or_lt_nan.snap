@@ -1,0 +1,13 @@
+---
+source: src/vm/tests.rs
+expression: snapshot
+---
+SOURCE
+do {
+let n = parse_float("NaN")
+let x = 1.0
+if n < x or false { "err" } else { "ok" }
+}
+
+OK
+"ok"

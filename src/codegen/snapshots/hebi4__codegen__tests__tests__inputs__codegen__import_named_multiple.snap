@@ -12,9 +12,9 @@ OK
   params 0
   stack 4
   .locals
-     = r1
-     = r2
-     = r3
+    read_file = r1
+    write_file = r2
+    exists = r3
   .code
   0  import l0   ; {import "fs", n=3}
   1  lnil r0

@@ -1,20 +1,8 @@
-use super::convert::stringify_into_string;
+use super::convert::{stringify, stringify_into_string};
 use crate::prelude::*;
 
 pub fn print(cx: &mut Context, val: Value) -> HebiResult<()> {
-    let text = match val.as_ref(cx) {
-        ValueRef::Nil => "nil".to_owned(),
-        ValueRef::Bool(val) => format!("{val}"),
-        ValueRef::Int(val) => format!("{val}"),
-        ValueRef::Float(val) => format!("{val:?}"),
-        ValueRef::Object(obj) => {
-            if let Some(str_val) = obj.cast::<Str>() {
-                str_val.as_str().to_owned()
-            } else {
-                format!("{obj:?}")
-            }
-        }
-    };
+    let text = stringify(val.as_ref(cx))?;
 
     let stdout = &mut cx.stdio().stdout;
     writeln!(stdout, "{text}").map_err(|err| error(err.to_string()))
