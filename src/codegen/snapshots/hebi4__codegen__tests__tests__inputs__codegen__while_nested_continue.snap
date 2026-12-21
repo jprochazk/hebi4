@@ -26,22 +26,22 @@ OK
     j = r2
   .code
    0  lsmi r1, 0
-  L0:
+  .L0:
    1  lsmi r3, 5
    2  islt r1, r3
-   3  jmp L3
+   3  jmp .L3
    4  lsmi r2, 0
-  L1:
+  .L1:
    5  lsmi r4, 3
    6  islt r2, r4
-   7  jmp L2
+   7  jmp .L2
    8  add r2, r2, 1
-   9  jmp L1
-  10  jmp L1
-  L2:
+   9  jmp .L1
+  10  jmp .L1
+  .L2:
   11  add r1, r1, 1
-  12  jmp L0
-  13  jmp L0
-  L3:
+  12  jmp .L0
+  13  jmp .L0
+  .L3:
   14  lnil r0
   15  ret

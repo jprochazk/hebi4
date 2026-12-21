@@ -21,10 +21,10 @@ OK
   .code
   0  ltrue r1
   1  istrue r1
-  2  jmp L0
+  2  jmp .L0
   3  lnil r2
   4  mov r4, r2
   5  call r3, r2, 1   ; dyn
-  L0:
+  .L0:
   6  lnil r0
   7  ret

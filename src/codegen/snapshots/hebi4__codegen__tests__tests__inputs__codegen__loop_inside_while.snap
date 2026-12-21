@@ -22,16 +22,16 @@ OK
     i = r1
   .code
   0  lsmi r1, 0
-  L0:
+  .L0:
   1  lsmi r3, 2
   2  islt r1, r3
-  3  jmp L3
-  L1:
+  3  jmp .L3
+  .L1:
   4  add r1, r1, 1
-  5  jmp L2
-  6  jmp L1
-  L2:
-  7  jmp L0
-  L3:
+  5  jmp .L2
+  6  jmp .L1
+  .L2:
+  7  jmp .L0
+  .L3:
   8  lnil r0
   9  ret

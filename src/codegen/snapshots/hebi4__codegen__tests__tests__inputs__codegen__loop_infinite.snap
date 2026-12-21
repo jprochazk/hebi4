@@ -16,6 +16,6 @@ OK
   .locals
     v = r1
   .code
-  L0:
+  .L0:
   0  lsmi r1, 1
-  1  jmp L0
+  1  jmp .L0

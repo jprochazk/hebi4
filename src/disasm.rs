@@ -65,7 +65,7 @@ impl<'a> std::fmt::Display for DisasmFuncWithSrc<'a> {
             // }
 
             if let Some(label_idx) = func.label_for(i as isize) {
-                writeln!(f, "  L{label_idx}:")?;
+                writeln!(f, "  .L{label_idx}:")?;
             }
 
             write!(
@@ -158,14 +158,14 @@ impl std::fmt::Display for DisasmInsnWithSrc<'_> {
             I::Jmp { rel } => {
                 let target = (i as isize) + rel.sz();
                 match func.label_for(target) {
-                    Some(label_idx) => writeln!(f, "jmp L{label_idx}")?,
+                    Some(label_idx) => writeln!(f, "jmp .L{label_idx}")?,
                     None => writeln!(f, "jmp <invalid label>")?,
                 }
             }
             I::Forloop { dst, rel } => {
                 let target = (i as isize) + rel.sz();
                 match func.label_for(target) {
-                    Some(label_idx) => writeln!(f, "forloop {dst}, L{label_idx}")?,
+                    Some(label_idx) => writeln!(f, "forloop {dst}, .L{label_idx}")?,
                     None => writeln!(f, "forloop {dst}, <invalid label>")?,
                 }
             }

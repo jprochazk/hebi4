@@ -19,12 +19,12 @@ OK
     i = r1
   .code
   0  lsmi r1, 10
-  L0:
+  .L0:
   1  lsmi r3, 5
   2  isge r1, r3
-  3  jmp L1
+  3  jmp .L1
   4  sub r1, r1, 1
-  5  jmp L0
-  L1:
+  5  jmp .L0
+  .L1:
   6  lnil r0
   7  ret

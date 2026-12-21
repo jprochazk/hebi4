@@ -23,16 +23,16 @@ OK
   .code
    0  lsmi r1, 5
    1  lsmi r2, 10
-  L0:
+  .L0:
    2  lsmi r4, 0
    3  isgt r1, r4
-   4  jmp L1
+   4  jmp .L1
    5  lsmi r4, 20
    6  islt r2, r4
-   7  jmp L1
+   7  jmp .L1
    8  sub r1, r1, 1
    9  add r2, r2, 1
-  10  jmp L0
-  L1:
+  10  jmp .L0
+  .L1:
   11  lnil r0
   12  ret

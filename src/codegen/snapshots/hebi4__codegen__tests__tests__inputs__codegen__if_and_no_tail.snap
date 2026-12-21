@@ -23,11 +23,11 @@ OK
   0  lsmi r1, 0
   1  lsmi r2, 1
   2  islt r1, r2
-  3  jmp L0
+  3  jmp .L0
   4  isge r2, r1
-  5  jmp L0
+  5  jmp .L0
   6  lnil r0
   7  ret
-  L0:
+  .L0:
   8  lnil r0
   9  ret

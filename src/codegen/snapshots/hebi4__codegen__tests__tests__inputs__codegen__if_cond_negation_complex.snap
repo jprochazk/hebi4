@@ -29,34 +29,34 @@ OK
    1  lsmi r2, 2
    2  lsmi r3, 0
    3  islt r1, r2
-   4  jmp L0
+   4  jmp .L0
    5  islt r1, r2
-   6  jmp L0
+   6  jmp .L0
    7  add r3, r3, 1
-  L0:
+  .L0:
    8  islt r1, r2
-   9  jmp L1
+   9  jmp .L1
   10  isge r1, r2
-  11  jmp L2
-  L1:
-  12  jmp L3
-  L2:
+  11  jmp .L2
+  .L1:
+  12  jmp .L3
+  .L2:
   13  add r3, r3, 1
-  L3:
+  .L3:
   14  isge r1, r2
-  15  jmp L4
+  15  jmp .L4
   16  islt r1, r2
-  17  jmp L5
-  L4:
+  17  jmp .L5
+  .L4:
   18  add r3, r3, 1
-  19  jmp L5
-  L5:
+  19  jmp .L5
+  .L5:
   20  isge r1, r2
-  21  jmp L6
+  21  jmp .L6
   22  isge r1, r2
-  23  jmp L6
-  24  jmp L7
-  L6:
+  23  jmp .L6
+  24  jmp .L7
+  .L6:
   25  add r3, r3, 1
-  L7:
+  .L7:
   26  retv r3

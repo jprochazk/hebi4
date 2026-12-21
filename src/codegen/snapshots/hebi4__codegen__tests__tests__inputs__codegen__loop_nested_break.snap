@@ -27,17 +27,17 @@ OK
     v = r2
     v = r1
   .code
-  L0:
+  .L0:
   0  lsmi r1, 0
-  L1:
+  .L1:
   1  lsmi r2, 1
-  2  jmp L2
+  2  jmp .L2
   3  lsmi r2, 2
-  4  jmp L1
-  L2:
-  5  jmp L3
+  4  jmp .L1
+  .L2:
+  5  jmp .L3
   6  lsmi r1, 3
-  7  jmp L0
-  L3:
+  7  jmp .L0
+  .L3:
   8  lnil r0
   9  ret

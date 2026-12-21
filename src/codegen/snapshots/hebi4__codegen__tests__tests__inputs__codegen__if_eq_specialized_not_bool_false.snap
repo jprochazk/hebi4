@@ -18,10 +18,10 @@ OK
   .code
   0  lfalse r1
   1  istrue r1
-  2  jmp L0
+  2  jmp .L0
   3  lstr r0, "err"
-  4  jmp L1
-  L0:
+  4  jmp .L1
+  .L0:
   5  lstr r0, "ok"
-  L1:
+  .L1:
   6  ret

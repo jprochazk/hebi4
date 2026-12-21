@@ -34,10 +34,10 @@ OK
   .code
    0  lsmi r2, 2
    1  islt r1, r2
-   2  jmp L0
+   2  jmp .L0
    3  mov r0, r1
-   4  jmp L1
-  L0:
+   4  jmp .L1
+  .L0:
    5  luv r2, u0
    6  sub r3, r1, 1
    7  call r2, r2, 1   ; dyn
@@ -45,5 +45,5 @@ OK
    9  sub r4, r1, 2
   10  call r3, r3, 1   ; dyn
   11  add r0, r2, r3
-  L1:
+  .L1:
   12  ret

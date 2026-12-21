@@ -19,10 +19,10 @@ OK
   .code
   0  lsmi r1, 0
   1  lsmi r2, 10
-  L0:
+  .L0:
   2  islt r1, r2
-  3  jmp L1
-  4  forloop r1, L0
-  L1:
+  3  jmp .L1
+  4  forloop r1, .L0
+  .L1:
   5  lnil r0
   6  ret

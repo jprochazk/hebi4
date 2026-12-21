@@ -20,45 +20,45 @@ OK
   .code
    0  lsmi r1, 1
    1  istrue r1
-   2  jmp L0
+   2  jmp .L0
    3  lsmi r0, 1
    4  ret
-  L0:
+  .L0:
    5  lsmi r1, 0
    6  istrue r1
-   7  jmp L1
+   7  jmp .L1
    8  lsmi r0, 2
    9  ret
-  L1:
+  .L1:
   10  lstr r1, "hello"
   11  istrue r1
-  12  jmp L2
+  12  jmp .L2
   13  lsmi r0, 3
   14  ret
-  L2:
+  .L2:
   15  lstr r1, ""
   16  istrue r1
-  17  jmp L3
+  17  jmp .L3
   18  lsmi r0, 4
   19  ret
-  L3:
+  .L3:
   20  ltrue r1
   21  istrue r1
-  22  jmp L4
+  22  jmp .L4
   23  lsmi r0, 5
   24  ret
-  L4:
+  .L4:
   25  lfalse r1
   26  istrue r1
-  27  jmp L5
+  27  jmp .L5
   28  lsmi r0, 6
   29  ret
-  L5:
+  .L5:
   30  lnil r0
   31  istrue r0
-  32  jmp L6
+  32  jmp .L6
   33  lsmi r0, 7
   34  ret
-  L6:
+  .L6:
   35  lnil r0
   36  ret

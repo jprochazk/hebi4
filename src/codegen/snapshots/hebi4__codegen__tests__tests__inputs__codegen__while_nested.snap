@@ -23,21 +23,21 @@ OK
     i = r1
     j = r2
   .code
-  L0:
+  .L0:
    0  ltrue r1
    1  istrue r1
-   2  jmp L3
+   2  jmp .L3
    3  lsmi r1, 0
-  L1:
+  .L1:
    4  lsmi r3, 5
    5  islt r1, r3
-   6  jmp L2
+   6  jmp .L2
    7  lsmi r2, 1
    8  add r1, r1, 1
-   9  jmp L1
-  L2:
-  10  jmp L3
-  11  jmp L0
-  L3:
+   9  jmp .L1
+  .L2:
+  10  jmp .L3
+  11  jmp .L0
+  .L3:
   12  lnil r0
   13  ret
