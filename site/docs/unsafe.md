@@ -1,6 +1,6 @@
 ## Unsafe code
 
-This project uses a lot of unsafe code.
+This project uses unsafe code in a few targeted places.
 
 Care is taken to ensure soundness and most importantly _correctness_ of the compiler and VM.
 Every corner of the implementation is tested. Every test must pass `miri`.
@@ -8,16 +8,16 @@ Unsafe code is paired with SAFETY comments as appropriate.
 Code exposed to users must not be able to cause UB unless it is marked `unsafe`.
 
 The ultimate goal here is to match or exceed the performance of programming languages in the
-same category. That's difficult to do: Most of those languages are written in C, or C++,
-which are inherently unsafe languages, which rely on a lot of UB for their performance
-characteristics.
+same category. Right now our main benchmark target is Lua 5.5. That's difficult to do: most of
+those languages are written in C or C++, which are inherently unsafe languages, and they rely
+on unchecked pointer manipulation for their performance characteristics.
 
 To give a concrete example, the "traditional" way to write a bytecode interpreter in Rust is
 to use a loop with a large `match` statement in it:
 
 ```rust
 fn interpreter(bytecode: &[Instruction], stack: &mut [Value]) {
-  let pc = 0;
+  let mut pc = 0;
   loop {
     match bytecode[pc] {
       Instruction::Nop => {}
@@ -25,9 +25,10 @@ fn interpreter(bytecode: &[Instruction], stack: &mut [Value]) {
         stack[dst] = stack[src];
       }
       Instruction::Jmp { offset } => {
-        pc += offset;
+        pc = pc.wrapping_add_signed(offset);
         continue;
       }
+      Instruction::Halt => return,
     }
     pc += 1;
   }
@@ -43,6 +44,7 @@ This is perfectly functional, and it's fully safe. Unfortunately, it's also hope
 The worst part is that the `loop+match` pattern (probably) won't be recognized by LLVM, and
 optimized to "threaded" dispatch, where each instruction handler directly jumps to the next one.
 Instead, they'll jump to the start of the loop, and _then_ jump to the next instruction handler.
+This is not great for branch prediction.
 
 In C, you can do something like this:
 
@@ -54,7 +56,7 @@ void interpreter(Instruction* bytecode, Value* stack) {
   goto *jump_table[opcode(insn)];
 
   nop: {
-    insn = *bytecode++;
+    insn = *++bytecode;
     goto *jump_table[opcode(insn)];
   };
 
@@ -63,7 +65,7 @@ void interpreter(Instruction* bytecode, Value* stack) {
     Reg dst = operand_b8(insn);
     stack[dst] = stack[src];
 
-    insn = *bytecode++;
+    insn = *++bytecode;
     goto *jump_table[opcode(insn)];
   };
 
@@ -107,18 +109,26 @@ const JUMP_TABLE: [fn(Ip, Sp, Instruction) -> Control; 256] = [
   // ...
 ];
 
-fn dispatch_current(ip: Ip, sp: Sp) -> Control {
-  let insn = ip.read();
-  JUMP_TABLE[opcode(insn)](ip, sp)
+macro_rules! dispatch {
+  ($ip:expr, $sp:expr) => {{
+    let (ip, sp) = ($ip, $sp);
+
+    let insn = ip.read();
+    let op = JUMP_TABLE[opcode(insn)];
+    return op(ip, sp, insn)
+  }};
 }
 
-fn dispatch_next(ip: Ip, sp: Sp) -> Control {
-  let ip = ip.next();
-  dispatch_current(ip, sp)
+macro_rules! dispatch_next {
+  ($ip:ident, $sp:ident) => {{
+    let (ip, sp) = ($ip, $sp);
+
+    dispatch!(ip.next(), sp)
+  }};
 }
 
-fn nop(ip: Ip, sp: Sp, insn: Instruction) -> Control {
-  dispatch_next(ip, sp)
+fn nop(ip: Ip, sp: Sp, _insn: Instruction) -> Control {
+  dispatch_next!(ip, sp)
 }
 
 fn mov(ip: Ip, sp: Sp, insn: Instruction) -> Control {
@@ -128,45 +138,81 @@ fn mov(ip: Ip, sp: Sp, insn: Instruction) -> Control {
   let tmp = sp.read(src);
   sp.write(dst, tmp);
 
-  dispatch_next(ip, sp)
+  dispatch_next!(ip, sp)
 }
 
 fn jmp(ip: Ip, sp: Sp, insn: Instruction) -> Control {
   let offset = operand_a24(insn);
 
-  let ip = ip.add(offset);
-
-  dispatch_current(ip, sp)
+  dispatch!(ip.add(offset), sp)
 }
 
-fn halt(ip: Ip, sp: Sp, insn: Instruction) -> Control {
+fn halt(_ip: Ip, _sp: Sp, _insn: Instruction) -> Control {
   Control::Stop
 }
 ```
 
-The above code optimizes to something _very_ close to computed goto. Every instruction handler tail-calls
-the next one. The downside here is that each function is still a full function, prelude and all. It needs to
-save/restore volatile registers, and sometimes allocate stack space for additional intermediates.
+The above code optimizes to something _very_ close to computed goto in performance.
+Every instruction handler tail-calls the next one. The downside here is that each function
+is still a full function, prelude and all. It needs to save/restore volatile registers,
+and sometimes allocate stack space for additional intermediates.
 
-With this, we still can't hope to match the performance of an interpeter in hand-written assembly,
-but we can get pretty close to or even beat one which is written in C!
+Luckily, Rust has recently gained two features that can help us a lot:
+- `preserve none` calling convention
+- `become` for guaranteed tail call optimization
+
+If we change all our handlers to:
+
+```rust
+unsafe extern "rust-preserve-none" fn nop(
+  vm: &mut VmState,
+  ip: Ip,
+  insn: Insn,
+  sp: Sp,
+  lp: Lp,
+) -> Control {
+  dispatch_next!(vm, ip, sp, lp)
+}
+```
+
+Now the function no longer has a meaningful prelude! We can use many more registers
+for instruction handler arguments, and they'll generally stay pinned to those arguments.
+
+And with `become`:
+
+```rust
+macro_rules! dispatch {
+  ($vm:expr, $ip:expr, $sp:expr, $lp:expr) => {{
+    let ip = $ip;
+    let insn = unsafe { ip.get() };
+    let op = unsafe { JT.as_ptr().at(insn) };
+    unsafe { become op($vm, ip, insn, $sp, $lp) }
+  }};
+}
+```
+
+We can _guarantee_ that tail call optimization happens. If it can't, we get a compilation error.
 
 ### VM
 
-In release mode, the VM is written to take advantage of tail call optimization.
-It falls back to loop+match in debug mode.
+When using a nightly `rustc`, the VM can use the aforementioned `rust_preserve_none_cc` and `explicit_tail_calls`
+features to optimize instruction dispatch. This must be enabled with `--features tco`. Without it, the VM
+falls back to a classic loop+match dispatch.
 
-The VM is pretty much entirely unsafe code. It relies on invariants from the compiler and semantics
-of the language to maintain a high standard of quality for the generated assembly. We aim to avoid:
+In the VM, we try to keep the number of lines of code inside `unsafe` blocks as low as possible.
+
+Every instruction handler is still an `unsafe fn`, because the caller must ensure that the `ip` (instruction pointer),
+`sp` (stack pointer), and `lp` (literals pointer) are valid pointers. Valid here isn't meant in the Rust `std::ptr`
+sense. The invariants go beyond ensuring it is safe to read from or write to those pointers.
+The VM must be able to safely execute until it hits a `ret` or `stop` instruction.
+
+We want to avoid:
 
 - panic branches, even if they never run
 - calls to drop glue
 - bounds checks
 - stack spills of VM state
 - etc.
-
-and similar. There are definitely ways to reduce the surface area of unsafe code, but doing so
-often requires introducing complex abstractions.
 
 A concrete example of something the VM does is it assumes that register operands are
 always in bounds. Constructing operands like `Reg` is actually _unsafe_ via the `new_unchecked`
@@ -179,8 +225,8 @@ Another thing is that the _instruction pointer_ is just a pointer. We don't carr
 length, and we don't perform a bounds check when reading from it. This means we assume that the compiler
 will:
 
-- Properly terminate all branches (with a `ret` or `stop` instruction)
-- Generate all `jmp` instruction with in-bounds targets
+- Properly terminate all branches with a `ret` or `stop` instruction
+- Generate all `jmp` instructions with in-bounds targets
 
 Once again, big assumptions! But we need to make those assumptions in order to reach our performance targets.
 
@@ -188,55 +234,50 @@ Once again, big assumptions! But we need to make those assumptions in order to r
 
 The language implemented here is garbage collected.
 
-It is possible to implement certain kinds of garbage collectors entirely within safe code
-(see [safe-gc](https://docs.rs/safe-gc/latest/safe_gc/)), but we don't want to accept the overheads associated
-with a fully safe implementation.
+The entire GC and embedding API is written in _fully_ safe Rust. Collection is precise and stop-the-world.
 
-The approach used by the VM is not novel at all. It is inspired by:
+The design is inspired by:
+- [safe-gc](https://docs.rs/safe-gc/latest/safe_gc/),
+- [SpiderMonkey](https://spidermonkey.dev/),
+- [V8](https://v8.dev/)'s `HandleScope`.
 
-- The rooting API from [SpiderMonkey](https://spidermonkey.dev/)
-- [safe-gc](https://docs.rs/safe-gc/latest/safe_gc/)
+The embedding API uses stack-allocated `HandleScope`s to track handles.
+A new `HandleScope` may be introduced at any point. Dropping it frees all handles allocated within it.
 
-The GC API outlined below supports precise, incremental, and generational garbage collection.
-Currently, it is only precise, and stop-the-world.
+Rust's borrow checker ensures that `Local<'scope, T>` handles don't outlive their `HandleScope`.
 
-Before being accessed, objects must be allocated in a `Heap`, and then _rooted_ on the stack. `StackRoot`s are linked into a
-per-heap stack-allocated list. They are constructed in a macro which doesn't leak the root's identifier.
-The stack root is then wrapped in a `GcRoot`, which holds a pinned mutable reference to the `StackRoot`. As a result,
-stack roots are pinned to the stack and cannot be moved or referred to directly.
+To return a local directly to an outer scope, an "escapable" scope may be used. This allocates a slot
+within the parent scope before opening the new scope. The returned value can then be placed inside
+the reserved slot, and safely outlive its scope.
 
-A `GcRoot` allows for safe access to the underlying object. It serves as proof that the object is rooted and is guaranteed to
-survive the next collection cycle, which makes it safe to dereference. To actually access the object, one of two methods must be called:
+It is also possible to allocate "persistent" roots. These are reference-counted handles which exist
+outside of any `HandleScope`. Because persistent roots aren't tied to any scope by a lifetime parameter,
+they can be returned from any function and stored in an arbitrary location. They are not `Send` as they
+aren't considered thread-safe.
 
-- `as_ref`, which requires a `&Heap` reference
-- `as_mut`, which requires a `&mut Heap` reference
+To read or mutate an object, you call `as_ref` or `as_mut` and pass in the `Heap` or `Context`:
 
-This is where the `Heap` comes in. It acts as a kind of token, of which there is only a single one active
-at a time in any given thread. This token is passed around by reference, and must be used in order to _dereference_ roots.
+- `as_ref` takes `&Heap` and returns `&T`
+- `as_mut` takes `&mut Heap` and returns `&mut T`
 
-- If you have a shared reference to the heap, you can dereference as many `GcRoot`s as you want to obtain shared access to them.
-- If you have a _unique_ reference to the heap, you can dereference exactly one `GcRoot` to obtain a unique mutable reference to it.
+Because triggering a collection requires `&mut Heap`, the borrow checker ensures no `&T` or `&mut T`
+can stay alive across a GC cycle.
 
-Additionally, to trigger a collection, you need a `&mut Heap`. This means collections may not happen while Rust `&T` or `&mut T` are
-held on the stack - they must not exist across a call to `collect`, and the borrow checker enforces this for us.
+It also enforces shared xor mutable access, so we don't need any interior mutability, or wrapper reference types.
 
-The consequence is that Rust's guarantees for shared xor mutable access are never violated, and we can have `&mut T` to GC'd objects,
-which means we don't need any kind of interior mutability scheme! But we may only have one mutable reference at a time.
-That's actually a problem, which we have a workaround for:
+There is some awkardness in our embedding API that's hard to get rid of. For example, writing a value read from
+one array to another array.
 
-- `as_ref` returns `GcRef<'heap, T>` instead of `&'heap T`
-- `as_mut` returns `GcRefMut<'heap, T>` instead of `&'heap mut T`
+Mutably borrowing the destination array mutably borrows the entire heap, so you can't also borrow from the source array
+at the same time! For that reason, we do implement certain parts of our object APIs directly on top of `Local`s,
+and we manipulate their underlying GC indices directly. Still all in safe code.
 
-There is no other way to construct a `GcRef` or `GcRefMut`. This guarantees that if you have a `GcRef` or a `GcRefMut`, then the underlying
-object is rooted. Any value stored in a rooted object becomes _transitively_ rooted, because it's reachabable through its rooted parent.
+Each handle also stores the ID of its parent heap, so mixing handles between different heaps panics cleanly.
 
-Methods which read the object are implemented on `GcRef<'heap, T>`, and methods which mutate it are implemented on `GcRefMut<'heap, T>`.
-We can do this because `GcRef`, `GcRefMut`, and all the object types are declared within the same crate, so we aren't stopped by orphan rules.
-This is one place where the GC not being generic is important.
+Using generational slabs does mean paying for more indirection compared to raw GC pointers. So far that trade-off
+has been well worth it: with `-F tco`, Hebi still matches Lua 5.5 across our benchmark suite, including "allocation"
+and GC benchmarks.
 
-And finally: Mutating methods which accept an object and store it within the receiver always accept `GcRoot`s instead of `GcRef`s.
-Internally, they may unwrap the `GcRoot` and store the raw `GcPtr<T>`. This is always safe, because the container is guaranteed to be rooted.
-
-That's it! The resulting GC and object API is actually pretty nice, and it is _fully_ safe to use. Compiler-enforced safety is vital here.
-Not only because GC bugs can be some of the worst heisenbugs in existence, and I wouldn't wish them upon anybody, but also because
-the API is exposed as the embedding API as well. If it's exposed to users, it _must_ be safe code.
+Because there is zero unsafe code in the GC or embedding API, at worst GC bugs may result in panics.
+GC bugs caused by triggering undefined behavior are some of the worst heisenbugs in existence,
+and I wouldn't wish them upon anybody. Anything exposed to users _must_ be safe code.

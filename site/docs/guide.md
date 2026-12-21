@@ -79,6 +79,17 @@ v = 10
 print(v) // prints "10"
 ```
 
+Compound assignments `+=`, `-=`, `*=`, `/=`, and `%=` are supported too:
+
+```js
+let v = 10
+print(v) // prints "10"
+v += 5
+print(v) // prints "15"
+```
+
+Assignments are statements, not expressions, so `x = y = 0` and `if x = 0 {}` are syntax errors.
+
 There are two kinds of variables:
 
 - Module variables (module-scoped globals)
@@ -159,15 +170,15 @@ c.set(10)
 print(c.get()) // still 0
 ```
 
-If you want a shared mutable closure environment, you can wrap your data in a [table](#tables):
+If you want a shared mutable closure environment, you can wrap the value in an object of some sort:
 
 ```rust
 fn counter() {
-  let s = { v: 0 }
+  let s = [0]
 
   return {
-    get: fn() { s.v }
-    set: fn(n) { s.v = n }
+    get: fn() { s[0] }
+    set: fn(n) { s[0] = n }
   }
 }
 
@@ -193,7 +204,7 @@ To import something lazily, you can wrap it in a function:
 fn f() {
   import {a, b, c} from "foo"
 
-  foo()
+  a()
 }
 ```
 
@@ -236,10 +247,7 @@ Used in [control flow](#control-flow).
 
 #### Numbers
 
-There are two kinds of numbers:
-
-- _Floating point_ numbers, and
-- _Integers_
+There are two kinds of numbers: _floating point_ numbers, and _integers_.
 
 They are distinct types, but are generally interchangeable:
 
@@ -253,6 +261,10 @@ print(int * float)
 If you want to convert between them explicitly, you can use the built-in `to_int` and `to_float`.
 
 Calling `to_int` on a floating point has the same effect as _rounding down_ the float.
+
+Integer arithmetic wraps on overflow.
+
+Dividing two integers does integer division, while mixing an int and a float produces a float.
 
 #### Strings
 
@@ -295,17 +307,17 @@ Use these wisely!
 
 ### Containers
 
-Hebi has two built-in container types: arrays and tables.
+Hebi has two built-in container types: lists and tables.
 
-#### Array
+#### Lists
 
-An array is a dynamically-sized sequence of values.
+A list is a dynamically-sized sequence of values.
 
 ```js
-let v = [0,1,2]
+let v = [0, 1, 2]
 ```
 
-You can access the values in an array using an _index_:
+You can access the values in a list using an _index_:
 
 ```js
 v[0] + v[1]
@@ -331,7 +343,7 @@ Other types must be explicitly converted to strings before being used as keys:
 
 ```js
 let k = to_str(0)
-v[k] = "hi"!
+v[k] = "hi!"
 
 print(v[k])
 ```
@@ -421,7 +433,9 @@ print(test(100)) // prints "That's more than I can count."
 
 #### Loops
 
-Currently, the only loop kind is an infinite loop:
+Hebi has four kinds of loops:
+
+Infinite loops:
 
 ```rust
 loop {
@@ -429,7 +443,36 @@ loop {
 }
 ```
 
-You can `break` out of it, or `continue` to go back to the start of the loop.
+`while` loops:
+
+```rust
+let i = 0
+while i < 5 {
+  i += 1
+}
+```
+
+Range `for` loops:
+
+```rust
+for i in 0..5 {
+  print(i) // 0, 1, 2, 3, 4
+}
+
+for i in 0..=5 {
+  print(i) // 0, 1, 2, 3, 4, 5
+}
+```
+
+Iterator `for` loops:
+
+```rust
+for v in [1, 2, 3] {
+  print(v)
+}
+```
+
+All of the above support `break` and `continue`.
 
 ## That's it!
 

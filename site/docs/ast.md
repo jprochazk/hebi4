@@ -125,8 +125,6 @@ enum Expr {
 ```
 
 Let's avoid boxing the `Int` variant, since it's already small enough. The memory footprint is now:
-
-The memory footprint of our AST is now:
 ```rust
 [
   0: Expr::Int(1) // 16 bytes
@@ -232,7 +230,7 @@ This has a compounding effect. It gets even better on more complex ASTs, and lar
 And that's not all of it. We've cut our memory usage in half, but we've also completely removed
 all boxing, so the entire AST is in one contiguous buffer. This buffer can double its size every
 time it needs to grow, reducing the number of allocations done during parsing to nearly zero
-comparsed to a tree of pointers.
+compared to a tree of pointers.
 
 Finally, this kind of AST is _great_ for memory locality:
 - Each node fits exactly within a 64-bit register
@@ -243,10 +241,6 @@ Finally, this kind of AST is _great_ for memory locality:
 One major downside is that using this kind of AST introduces a _lot_ of complexity.
 
 In Hebi, I've resorted to generating all the code required to construct and traverse the AST.
-For the few nodes I have, it's generating nearly 3000 lines of code, which is a _massive_ increase
-over the simple "tree of pointers" AST.
+We generate over 3000 lines of code for the few nodes we have. A simple "tree of pointers" AST
+could easily fit in 1/10 of that.
 
-## Conclusion
-
-I do not think I invented this. I just haven't been able to find any information about similar approaches
-elsewhere. 
