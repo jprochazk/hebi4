@@ -53,10 +53,34 @@
             extensions = [ "rust-src" "clippy" "rust-analyzer" ];
             targets = [ "wasm32-unknown-unknown" ];
           };
-          nightlyRustfmt = pkgs.rust-bin.nightly.latest.rustfmt;
           nightlyToolchain = pkgs.rust-bin.nightly.latest.default.override {
             extensions = [ "rust-src" "clippy" "miri" "rust-analyzer" ];
             targets = [ "wasm32-unknown-unknown" ];
+          };
+          rustWrapper = pkgs.symlinkJoin {
+            name = "rust-toolchain-wrapper";
+            paths = map (bin: pkgs.writeShellScriptBin bin ''
+              case "''${1:-}" in
+                +nightly)
+                  shift
+                  export PATH="${nightlyToolchain}/bin:$PATH"
+                  exec "${nightlyToolchain}/bin/${bin}" "$@"
+                  ;;
+                +stable)
+                  shift
+                  export PATH="${stableToolchain}/bin:$PATH"
+                  exec "${stableToolchain}/bin/${bin}" "$@"
+                  ;;
+                +*)
+                  echo "error: unknown toolchain '$1' (supported: +stable, +nightly)" >&2
+                  exit 1
+                  ;;
+                *)
+                  export PATH="${stableToolchain}/bin:$PATH"
+                  exec "${stableToolchain}/bin/${bin}" "$@"
+                  ;;
+              esac
+            '') [ "cargo" "rustc" "rustfmt" "rustdoc" ];
           };
           commonTools = with pkgs; [
             just
@@ -77,15 +101,8 @@
         {
           default = pkgs.mkShell {
             packages = [
-              # Put nightly rustfmt before stable so unstable rustfmt flags work in `just fmt`.
-              nightlyRustfmt
+              rustWrapper
               stableToolchain
-            ] ++ commonTools;
-          };
-
-          nightly = pkgs.mkShell {
-            packages = [
-              nightlyToolchain
             ] ++ commonTools;
           };
         });
