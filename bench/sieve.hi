@@ -1,0 +1,36 @@
+fn count_primes(limit) {
+  let flags = []
+  for i in 0..=limit {
+    append(flags, true)
+  }
+
+  let p = 2
+  while p * p <= limit {
+    if flags[p] {
+      let m = p * p
+      while m <= limit {
+        flags[m] = false
+        m += p
+      }
+    }
+    p += 1
+  }
+
+  let count = 0
+  for i in 2..=limit {
+    if flags[i] {
+      count += 1
+    }
+  }
+  count
+}
+
+fn main() {
+  let total = 0
+  for r in 0..5 {
+    total += count_primes(100000)
+  }
+  total
+}
+
+main()

@@ -1,0 +1,24 @@
+fn main() {
+  let ring = []
+  for i in 0..64 {
+    append(ring, nil)
+  }
+
+  let checksum = 0
+  for i in 0..150000 {
+    let pair = [i, i + 1]
+    let obj = { x: pair[0], y: pair[1] }
+    let f = fn(d) { obj.x + obj.y + d }
+    let slot = i % 64
+    ring[slot] = obj
+    checksum += f(1)
+  }
+
+  for i in 0..64 {
+    checksum += ring[i].x
+  }
+
+  checksum
+}
+
+main()

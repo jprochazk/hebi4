@@ -1,0 +1,19 @@
+fn main() {
+  let text = "the quick brown fox jumps over the lazy dog 0123456789"
+  let n = str_len(text)
+  let acc = 0
+
+  for round in 0..10000 {
+    let buf = []
+    for i in 0..n {
+      let b = byte_at(text, i)
+      append(buf, b)
+      acc += b
+    }
+    acc += list_len(buf)
+  }
+
+  acc
+}
+
+main()

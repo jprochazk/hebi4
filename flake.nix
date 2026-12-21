@@ -68,6 +68,8 @@
             mdbook
             nodejs
             python3
+            lua5_5
+            hyperfine
           ] ++ pkgs.lib.optionals pkgs.stdenv.hostPlatform.isLinux [
             pkgs.binutils
           ];

@@ -1,0 +1,18 @@
+fn make_adder(start) {
+  let acc = start
+  return (fn(delta) {
+    acc += delta
+    acc
+  })
+}
+
+fn main() {
+  let sum = 0
+  for i in 0..200000 {
+    let f = make_adder(i)
+    sum += f(1) + f(2) + f(3)
+  }
+  sum
+}
+
+main()

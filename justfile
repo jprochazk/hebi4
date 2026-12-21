@@ -100,6 +100,11 @@ disasm *args:
 check-tco:
     python3 scripts/check-tco.py
 
+# Run benchmarks against Lua 5.5 (pass `+tco` for nightly TCO, or `+all` for both)
+[positional-arguments]
+bench *args:
+    python3 scripts/bench.py "$@"
+
 # Start the playground dev server
 playground:
     npm --prefix site run dev

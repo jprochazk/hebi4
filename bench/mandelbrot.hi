@@ -1,0 +1,32 @@
+fn main() {
+  let size = 160
+  let max_iter = 50
+  let inside = 0
+
+  for y in 0..size {
+    let ci = (2.0 * y) / size - 1.0
+    for x in 0..size {
+      let cr = (2.0 * x) / size - 1.5
+      let zr = 0.0
+      let zi = 0.0
+      let escaped = false
+      for iter in 0..max_iter {
+        let zr2 = zr * zr
+        let zi2 = zi * zi
+        if zr2 + zi2 > 4.0 {
+          escaped = true
+          break
+        }
+        zi = 2.0 * zr * zi + ci
+        zr = zr2 - zi2 + cr
+      }
+      if not escaped {
+        inside += 1
+      }
+    }
+  }
+
+  inside
+}
+
+main()

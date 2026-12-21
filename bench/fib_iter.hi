@@ -1,0 +1,16 @@
+fn main() {
+  let sum = 0
+  for round in 0..100000 {
+    let a = 0
+    let b = 1
+    for i in 0..50 {
+      let next = a + b
+      a = b
+      b = next
+    }
+    sum = sum + a
+  }
+  sum
+}
+
+main()
