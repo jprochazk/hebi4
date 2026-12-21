@@ -2,7 +2,7 @@
 //
 // See `asmgen/src/main.rs` and `src/codegen/opcodes/runtime.rs`
 
-#![allow(unsafe_op_in_unsafe_fn, dead_code, unused_variables)]
+#![allow(dead_code, unused_variables)]
 
 #[cfg(feature = "tco")]
 use core::ptr::NonNull;
@@ -2793,9 +2793,7 @@ pub struct JumpTable {
 impl JumpTable {
     #[inline]
     pub fn as_ptr(&self) -> Jt {
-        let ptr = self as *const JumpTable as *mut OpaqueHandler;
-        let ptr = unsafe { NonNull::new_unchecked(ptr) };
-        Jt(ptr)
+        Jt(NonNull::from(self).cast())
     }
 }
 

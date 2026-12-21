@@ -151,7 +151,7 @@ impl i24 {
 
     #[inline]
     pub const unsafe fn new_unchecked(v: i32) -> Self {
-        Self(u24::new_unchecked((v as u32).wrapping_add(Self::OFFSET)))
+        Self(unsafe { u24::new_unchecked((v as u32).wrapping_add(Self::OFFSET)) })
     }
 
     #[inline]

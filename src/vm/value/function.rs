@@ -47,14 +47,12 @@ impl Function {
     }
 
     #[inline]
-    pub(crate) unsafe fn code_raw(heap: &Heap, id: Id<Function>) -> Ip {
-        let ptr = heap.get(id).code.as_ptr() as *mut Insn;
-        Ip(NonNull::new_unchecked(ptr))
+    pub(crate) fn code_raw(heap: &Heap, id: Id<Function>) -> Ip {
+        Ip(NonNull::from(heap.get(id).code.as_ref()).cast())
     }
 
     #[inline]
-    pub(crate) unsafe fn literals_raw(heap: &Heap, id: Id<Function>) -> Lp {
-        let ptr = heap.get(id).literals.as_ptr() as *mut ValueRaw;
-        Lp(NonNull::new_unchecked(ptr))
+    pub(crate) fn literals_raw(heap: &Heap, id: Id<Function>) -> Lp {
+        Lp(NonNull::from(heap.get(id).literals.as_ref()).cast())
     }
 }

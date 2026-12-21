@@ -67,6 +67,7 @@ impl<'a> Context<'a> {
 
         let mut args = [const { ValueRaw::Nil }; N];
         for (index, slot) in args.iter_mut().enumerate() {
+            // +1 because stack_base points at r0, and r0 is always reserved.
             *slot = self.vm.stack[self.stack_base + 1 + index];
         }
         Ok(args)
@@ -86,6 +87,7 @@ impl<'a> Context<'a> {
 
     #[inline]
     pub(crate) fn set_arg(&mut self, index: u8, value: ValueRaw) {
+        // +1 because stack_base points at r0, and r0 is always reserved.
         self.vm.stack[self.stack_base + 1 + index as usize] = value;
     }
 
@@ -184,7 +186,7 @@ impl<'a> Context<'a> {
                 Ok(self.root_local(value))
             }
             Err(err) => {
-                let err = unsafe { self.vm.take_error(err) };
+                let err = self.vm.take_error(err);
                 self.vm.unwind();
                 debug_assert_eq!(self.callee_id(), current_callee);
                 Err(err)
@@ -241,7 +243,7 @@ impl<'a> Context<'a> {
                 debug_assert_eq!(self.callee_id(), host_id);
                 let _ = self.vm.frames.pop();
                 debug_assert_eq!(self.callee_id(), current_callee);
-                Err(unsafe { self.vm.take_error(VmError::Host) })
+                Err(self.vm.take_error(VmError::Host))
             }
         }
     }
