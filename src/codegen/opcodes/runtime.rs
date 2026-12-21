@@ -265,7 +265,7 @@ If we used any other registers, `a` couldn't be decoded with just a `mov`.
 
 #[cfg(feature = "tco")]
 pub(crate) type OpaqueHandler =
-    unsafe extern "rust-preserve-none" fn(&mut VmState, Ip, Insn, Sp) -> Control;
+    unsafe extern "rust-preserve-none" fn(&mut VmState, Ip, Insn, Sp, Lp) -> Control;
 
 macro_rules! declare_operand_type {
     ($name:ident, $ty:ident, $fmt:literal) => {

@@ -143,10 +143,13 @@ def run_benchmarks(
         run_checked(cmd)
 
         data = json.loads(json_path.read_text())
-        results[name] = {
-            entry["command"]: (entry["mean"] * 1000.0, entry["stddev"] * 1000.0)
-            for entry in data["results"]
-        }
+        results[name] = {}
+        for (label, _, _), entry in zip(targets, data["results"], strict=True):
+            wall = entry["summary"]["time_wall_clock"]
+            results[name][label] = (
+                wall["mean"] * 1000.0,
+                wall["stddev"] * 1000.0,
+            )
     return results
 
 

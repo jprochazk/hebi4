@@ -2,7 +2,7 @@ use std::{marker::PhantomData, rc::Rc};
 
 use crate::{
     Error,
-    codegen::opcodes::{Ip, Reg},
+    codegen::opcodes::{Ip, Lp, Reg},
     error::{Result, error, error_span},
     module::{Value, native::TryIntoHebiArgs},
     span::Span,
@@ -140,14 +140,15 @@ impl<'a> Context<'a> {
         match callee.raw() {
             ValueRaw::Function(func_id) => {
                 check_arity(self.vm.heap.get(func_id).nparams, nargs)?;
-                let (_sp, ip) = unsafe { prepare_call(func_id, ret_reg, self.vm, 0) };
-                self.finish_script_call(current_callee, ip, nargs, args)
+                let (_sp, ip, lp) = unsafe { prepare_call(func_id, ret_reg, self.vm, 0) };
+                self.finish_script_call(current_callee, ip, lp, nargs, args)
             }
             ValueRaw::Closure(closure_id) => {
                 let func_id = self.vm.heap.get(closure_id).func;
                 check_arity(self.vm.heap.get(func_id).nparams, nargs)?;
-                let (_sp, ip) = unsafe { prepare_closure_call(closure_id, ret_reg, self.vm, 0) };
-                self.finish_script_call(current_callee, ip, nargs, args)
+                let (_sp, ip, lp) =
+                    unsafe { prepare_closure_call(closure_id, ret_reg, self.vm, 0) };
+                self.finish_script_call(current_callee, ip, lp, nargs, args)
             }
             ValueRaw::HostFunction(host_id) => {
                 check_arity(self.vm.heap.get(host_id).arity, nargs)?;
@@ -161,6 +162,7 @@ impl<'a> Context<'a> {
         &mut self,
         current_callee: Id<HostFunction>,
         ip: Ip,
+        lp: Lp,
         nargs: u8,
         args: Args,
     ) -> Result<Value<'a>> {
@@ -180,7 +182,7 @@ impl<'a> Context<'a> {
             }
         }
 
-        match unsafe { dispatch_loop(self.vm, ip, stack_base) } {
+        match unsafe { dispatch_loop(self.vm, ip, lp, stack_base) } {
             Ok(value) => {
                 debug_assert_eq!(self.callee_id(), current_callee);
                 Ok(self.root_local(value))

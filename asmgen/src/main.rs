@@ -809,7 +809,7 @@ fn emit_jump_table(is: &Instructions) -> TokenStream {
         let name = ident(i.name);
         let ty = ident(&i.type_name().to_string());
         quote! {
-            Opcode::#ty => #name($vm, $ip, #ty::from_insn($insn), $sp)
+            Opcode::#ty => #name($vm, $ip, #ty::from_insn($insn), $sp, $lp)
         }
     });
 
@@ -839,7 +839,7 @@ fn emit_jump_table(is: &Instructions) -> TokenStream {
 
         #[cfg(not(feature = "tco"))]
         macro_rules! dispatch_match {
-            ($insn:expr, $vm:expr, $ip:expr, $sp:expr) => {
+            ($insn:expr, $vm:expr, $ip:expr, $sp:expr, $lp:expr) => {
                 match $insn.op() {
                     #(#match_arms,)*
                 }
