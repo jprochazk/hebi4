@@ -1,0 +1,1 @@
+map([[1, 2], [3, 4]], fn(row) { map(row, print) })

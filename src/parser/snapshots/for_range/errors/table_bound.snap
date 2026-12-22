@@ -1,0 +1,13 @@
+---
+source: src/parser/tests.rs
+expression: snapshot
+---
+SOURCE
+//parse
+
+for i in 0..{} {}
+
+ERROR
+unexpected token "{"
+3 |  for i in 0..{} {}
+  |              ^

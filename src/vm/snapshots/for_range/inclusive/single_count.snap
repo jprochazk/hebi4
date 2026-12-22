@@ -1,0 +1,15 @@
+---
+source: src/vm/tests.rs
+expression: snapshot
+---
+SOURCE
+do {
+let count = 0
+for i in 5..=5 {
+  count += 1
+}
+count
+}
+
+OK
+Int(1)

@@ -1,0 +1,11 @@
+---
+source: src/vm/tests.rs
+expression: snapshot
+---
+SOURCE
+do {
+starts_with("hi 😂 lol", "😂")
+}
+
+OK
+Bool(false)

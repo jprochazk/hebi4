@@ -1,0 +1,47 @@
+---
+source: src/parser/tests.rs
+expression: snapshot
+---
+SOURCE
+//parse
+
+fn test(a, b, c) {
+  1 + 1
+}
+
+OK
+Root(
+    [
+        FuncDecl(
+            Ident(
+                "test",
+            ),
+            Block(
+                [
+                    StmtExpr(
+                        Infix(
+                            Add,
+                            Int32(
+                                1,
+                            ),
+                            Int32(
+                                1,
+                            ),
+                        ),
+                    ),
+                ],
+            ),
+            [
+                Ident(
+                    "a",
+                ),
+                Ident(
+                    "b",
+                ),
+                Ident(
+                    "c",
+                ),
+            ],
+        ),
+    ],
+)

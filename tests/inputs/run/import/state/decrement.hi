@@ -1,0 +1,6 @@
+import {reset, inc, dec, get} from "test2"
+
+reset()
+inc(1)
+dec(1)
+get()

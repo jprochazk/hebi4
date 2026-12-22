@@ -1,0 +1,25 @@
+---
+source: src/vm/tests.rs
+expression: snapshot
+---
+SOURCE
+do {
+split_at("é", 3)
+}
+
+ERROR
+index out of bounds
+2 |  split_at("é", 3)
+  |  ^^^^^^^^^^^^^^^^^
+
+
+DISASM:
+
+.fn @main
+  params 0
+  stack 3
+  .code
+  0  lstr r1, "é"
+  1  lsmi r2, 3
+  2  call r0, split_at
+  3  ret

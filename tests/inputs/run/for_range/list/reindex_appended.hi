@@ -1,0 +1,10 @@
+let source = [1, 2]
+let result = []
+for i in 0..list_len(source) {
+  append(result, source[i] * 2)
+}
+let checked = []
+for i in 0..list_len(source) {
+  append(checked, result[i])
+}
+checked

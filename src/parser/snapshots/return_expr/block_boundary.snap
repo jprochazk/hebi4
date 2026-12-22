@@ -1,0 +1,34 @@
+---
+source: src/parser/tests.rs
+expression: snapshot
+---
+SOURCE
+//parse
+
+do {
+  return
+}
+
+100
+
+OK
+Root(
+    [
+        StmtExpr(
+            Block(
+                [
+                    StmtExpr(
+                        Return(
+                            None,
+                        ),
+                    ),
+                ],
+            ),
+        ),
+        StmtExpr(
+            Int32(
+                100,
+            ),
+        ),
+    ],
+)

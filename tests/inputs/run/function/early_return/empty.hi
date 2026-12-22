@@ -1,0 +1,3 @@
+return
+let unused = 0
+panic()

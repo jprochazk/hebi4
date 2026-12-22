@@ -1,0 +1,11 @@
+---
+source: src/token/tests.rs
+expression: snapshot
+---
+SOURCE
+//tokenize
+
+// comments
+
+TOKENS
+[]

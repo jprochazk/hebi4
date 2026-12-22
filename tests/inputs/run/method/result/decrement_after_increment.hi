@@ -1,0 +1,18 @@
+fn Counter() {
+  let state = {value: 0}
+  let inc = fn() {
+    state.value += 1
+    state.value
+  }
+  let dec = fn() {
+    state.value -= 1
+    state.value
+  }
+  state.inc = inc
+  state.dec = dec
+  return state
+}
+
+let c = Counter()
+c.inc()
+c.dec()

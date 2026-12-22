@@ -1,0 +1,12 @@
+---
+source: src/vm/tests.rs
+expression: snapshot
+---
+SOURCE
+do {
+let x = 5
+if 0 < x { 1 } else { 0 }
+}
+
+OK
+Int(1)

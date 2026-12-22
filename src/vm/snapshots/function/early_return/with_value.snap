@@ -1,0 +1,12 @@
+---
+source: src/vm/tests.rs
+expression: snapshot
+---
+SOURCE
+do {
+return 100
+panic()
+}
+
+OK
+Int(100)

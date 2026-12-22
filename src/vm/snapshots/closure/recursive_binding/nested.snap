@@ -1,0 +1,21 @@
+---
+source: src/vm/tests.rs
+expression: snapshot
+---
+SOURCE
+//module
+fn main() {
+  fn outer() {
+    fn nested() {
+      fn inner() { outer }
+      inner()
+    }
+    nested()
+  }
+  outer()
+}
+
+main()
+
+OK
+Closure { name: "outer", .. }

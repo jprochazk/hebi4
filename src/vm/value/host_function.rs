@@ -137,7 +137,7 @@ impl<'a> Context<'a> {
         let nargs = Args::LEN;
 
         // 2. do a generic call
-        match callee.raw() {
+        match callee.raw(&self.vm.heap) {
             ValueRaw::Function(func_id) => {
                 check_arity(self.vm.heap.get(func_id).nparams, nargs)?;
                 let (_sp, ip, lp) = unsafe { prepare_call(func_id, ret_reg, self.vm, 0) };

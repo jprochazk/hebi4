@@ -1,0 +1,11 @@
+---
+source: src/vm/tests.rs
+expression: snapshot
+---
+SOURCE
+//module
+fn f() {}
+type_name(f)
+
+OK
+"Function"

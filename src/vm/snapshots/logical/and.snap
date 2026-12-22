@@ -1,0 +1,12 @@
+---
+source: src/vm/tests.rs
+expression: snapshot
+---
+SOURCE
+do {
+let a = 0
+a and panic()
+}
+
+OK
+Int(0)

@@ -1,0 +1,36 @@
+---
+source: src/parser/tests.rs
+expression: snapshot
+---
+SOURCE
+//parse
+
+let args_tc = fn(a, b, c, ) {}
+
+OK
+Root(
+    [
+        Var(
+            Ident(
+                "args_tc",
+            ),
+            FuncAnon(
+                None,
+                Block(
+                    [],
+                ),
+                [
+                    Ident(
+                        "a",
+                    ),
+                    Ident(
+                        "b",
+                    ),
+                    Ident(
+                        "c",
+                    ),
+                ],
+            ),
+        ),
+    ],
+)

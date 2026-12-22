@@ -1,0 +1,3 @@
+let i = 1
+let s = "x"
+i != s

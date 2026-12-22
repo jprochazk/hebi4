@@ -1,0 +1,4 @@
+fn f(v) {}
+let a = 0
+let b = 1
+a = f(1)

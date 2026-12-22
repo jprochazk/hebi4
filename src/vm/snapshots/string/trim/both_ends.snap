@@ -1,0 +1,11 @@
+---
+source: src/vm/tests.rs
+expression: snapshot
+---
+SOURCE
+do {
+trim("\n\n\r\tasdf\t\n")
+}
+
+OK
+"asdf"

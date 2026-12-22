@@ -1,0 +1,11 @@
+---
+source: src/vm/tests.rs
+expression: snapshot
+---
+SOURCE
+do {
+strip_prefix("ababtail", "ab")
+}
+
+OK
+"abtail"

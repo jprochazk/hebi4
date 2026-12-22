@@ -1,0 +1,13 @@
+---
+source: src/vm/tests.rs
+expression: snapshot
+---
+SOURCE
+do {
+let a = 10
+let b = 3
+a + b
+}
+
+OK
+Int(13)

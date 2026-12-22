@@ -1,0 +1,12 @@
+---
+source: src/vm/tests.rs
+expression: snapshot
+---
+SOURCE
+do {
+let n = nil
+if n == false { "err" } else { "ok" }
+}
+
+OK
+"ok"

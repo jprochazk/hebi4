@@ -1,0 +1,11 @@
+---
+source: src/vm/tests.rs
+expression: snapshot
+---
+SOURCE
+do {
+type_name(to_int(1.0))
+}
+
+OK
+"Int"

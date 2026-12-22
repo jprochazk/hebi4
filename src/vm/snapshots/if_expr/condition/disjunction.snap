@@ -1,0 +1,17 @@
+---
+source: src/vm/tests.rs
+expression: snapshot
+---
+SOURCE
+do {
+let a = 1
+let b = 2
+let result = 0
+if (a < b) or (a > b) { result += 1 } else {}
+if (a > b) or (a < b) { result += 2 } else {}
+if (a > b) or (b < a) { result += 4 } else {}
+result
+}
+
+OK
+Int(3)

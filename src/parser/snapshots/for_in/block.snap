@@ -1,0 +1,29 @@
+---
+source: src/parser/tests.rs
+expression: snapshot
+---
+SOURCE
+//parse
+
+for v in do { [] } {}
+
+OK
+Root(
+    [
+        ForIn(
+            Ident(
+                "v",
+            ),
+            Block(
+                [
+                    StmtExpr(
+                        List(
+                            [],
+                        ),
+                    ),
+                ],
+            ),
+            [],
+        ),
+    ],
+)

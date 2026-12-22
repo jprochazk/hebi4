@@ -13,14 +13,12 @@ pub(crate) use slab::{Id, Slab};
 
 use crate::{
     module::Value,
-    vm::{
-        MAX_TRAVERSAL_DEPTH,
-        value::{
-            Closure, ExternAny, Function, List, ModuleProto, Str, StringHasher, Table, ValueRaw,
-            closure::ClosureProto,
-            host_function::HostFunction,
-            module::{ImportProto, NativeModuleProto},
-        },
+    vm::value::{
+        Closure, ExternAny, Function, List, MAX_TRAVERSAL_DEPTH, ModuleProto, Str, StringHasher,
+        Table, ValueRaw,
+        closure::ClosureProto,
+        host_function::HostFunction,
+        module::{ImportProto, NativeModuleProto},
     },
 };
 
@@ -627,39 +625,30 @@ impl<T: Managed> Eq for Root<T> {}
 
 impl<T: Managed> fmt::Debug for Root<T> {
     fn fmt(&self, fmt: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(fmt, "Root<{}>({:?})", T::TYPE_NAME, self.id())
+        write!(fmt, "Root<{}>({:?})", T::TYPE_NAME, self.inner.id)
     }
 }
 
 impl<T: Managed> Root<T> {
     #[inline]
-    pub(crate) fn id(&self) -> Id<T> {
+    pub(crate) fn id(&self, heap: &Heap) -> Id<T> {
+        assert_eq!(
+            self.inner.heap_id,
+            heap.id(),
+            "Root used with a different Heap"
+        );
         T::try_from_any_id(self.inner.id).expect("Root<T> always holds an Id<T>")
     }
 
     #[inline]
-    pub(crate) fn heap_id(&self) -> u64 {
-        self.inner.heap_id
-    }
-
-    #[inline]
     pub fn as_ref<'h>(&self, heap: &'h Heap) -> &'h T {
-        assert_eq!(
-            self.inner.heap_id,
-            heap.id(),
-            "Root used with a different Heap"
-        );
-        heap.get(self.id())
+        heap.get(self.id(heap))
     }
 
     #[inline]
     pub fn as_mut<'h>(&self, heap: &'h mut Heap) -> &'h mut T {
-        assert_eq!(
-            self.inner.heap_id,
-            heap.id(),
-            "Root used with a different Heap"
-        );
-        heap.get_mut(self.id())
+        let id = self.id(heap);
+        heap.get_mut(id)
     }
 
     #[inline]
@@ -671,14 +660,10 @@ impl<T: Managed> Root<T> {
 
     #[inline]
     pub fn debug<'h>(&self, heap: &'h Heap) -> DebugValue<'h> {
-        assert_eq!(
-            self.inner.heap_id,
-            heap.id(),
-            "Root used with a different Heap"
-        );
+        let id = self.id(heap);
         DebugValue {
             heap,
-            value: self.inner.id.into_value_raw(),
+            value: T::into_value_raw(id),
         }
     }
 }
@@ -706,13 +691,13 @@ impl fmt::Debug for AnyRoot {
 
 impl AnyRoot {
     #[inline]
-    pub(crate) fn any_id(&self) -> AnyId {
+    pub(crate) fn any_id(&self, heap: &Heap) -> AnyId {
+        assert_eq!(
+            self.inner.heap_id,
+            heap.id(),
+            "AnyRoot used with a different Heap"
+        );
         self.inner.id
-    }
-
-    #[inline]
-    pub(crate) fn heap_id(&self) -> u64 {
-        self.inner.heap_id
     }
 
     #[inline]
@@ -739,27 +724,17 @@ impl AnyRoot {
 
     #[inline]
     pub fn as_ref<'h>(&self, heap: &'h Heap) -> AnyRef<'h> {
-        assert_eq!(
-            self.inner.heap_id,
-            heap.id(),
-            "AnyRoot used with a different Heap"
-        );
         AnyRef {
             heap,
-            id: self.inner.id,
+            id: self.any_id(heap),
         }
     }
 
     #[inline]
     pub fn debug<'h>(&self, heap: &'h Heap) -> DebugValue<'h> {
-        assert_eq!(
-            self.inner.heap_id,
-            heap.id(),
-            "AnyRoot used with a different Heap"
-        );
         DebugValue {
             heap,
-            value: self.inner.id.into_value_raw(),
+            value: self.any_id(heap).into_value_raw(),
         }
     }
 }
@@ -777,13 +752,13 @@ pub enum ValueRoot {
 
 impl ValueRoot {
     #[inline]
-    pub(crate) fn raw(&self) -> ValueRaw {
+    pub(crate) fn raw(&self, heap: &Heap) -> ValueRaw {
         match self {
             ValueRoot::Nil => ValueRaw::Nil,
             ValueRoot::Bool(val) => ValueRaw::Bool(*val),
             ValueRoot::Int(val) => ValueRaw::Int(*val),
             ValueRoot::Float(val) => ValueRaw::Float(*val),
-            ValueRoot::Object(root) => root.any_id().into_value_raw(),
+            ValueRoot::Object(root) => root.any_id(heap).into_value_raw(),
         }
     }
 
@@ -800,7 +775,13 @@ impl ValueRoot {
 
     #[inline]
     pub fn coerce_bool(&self) -> bool {
-        self.raw().coerce_bool()
+        match self {
+            ValueRoot::Nil => false,
+            ValueRoot::Bool(val) => *val,
+            ValueRoot::Int(val) => *val != 0,
+            ValueRoot::Float(val) => *val != 0.0,
+            ValueRoot::Object(_) => true,
+        }
     }
 
     #[inline]
@@ -816,16 +797,9 @@ impl ValueRoot {
 
     #[inline]
     pub fn debug<'h>(&self, heap: &'h Heap) -> DebugValue<'h> {
-        if let ValueRoot::Object(root) = self {
-            assert_eq!(
-                root.heap_id(),
-                heap.id(),
-                "ValueRoot used with a different Heap"
-            );
-        }
         DebugValue {
             heap,
-            value: self.raw(),
+            value: self.raw(heap),
         }
     }
 }
@@ -1058,25 +1032,20 @@ impl<'scope, T: Managed> Local<'scope, T> {
     }
 
     #[inline]
-    pub(crate) fn id(self) -> Id<T> {
+    pub(crate) fn id(self, heap: &Heap) -> Id<T> {
+        assert_eq!(self.heap_id, heap.id(), "Local used with a different Heap");
         self.id
     }
 
     #[inline]
-    pub(crate) fn heap_id(self) -> u64 {
-        self.heap_id
-    }
-
-    #[inline]
     pub fn as_ref<'h>(self, heap: &'h Heap) -> &'h T {
-        assert_eq!(self.heap_id, heap.id(), "Local used with a different Heap");
-        heap.get(self.id)
+        heap.get(self.id(heap))
     }
 
     #[inline]
     pub fn as_mut<'h>(self, heap: &'h mut Heap) -> &'h mut T {
-        assert_eq!(self.heap_id, heap.id(), "Local used with a different Heap");
-        heap.get_mut(self.id)
+        let id = self.id(heap);
+        heap.get_mut(id)
     }
 
     #[inline]
@@ -1090,16 +1059,16 @@ impl<'scope, T: Managed> Local<'scope, T> {
 
     #[inline]
     pub fn root(self, heap: &mut Heap) -> Root<T> {
-        assert_eq!(self.heap_id, heap.id(), "Local used with a different Heap");
-        heap.root_id(self.id)
+        let id = self.id(heap);
+        heap.root_id(id)
     }
 
     #[inline]
     pub fn debug<'h>(self, heap: &'h Heap) -> DebugValue<'h> {
-        assert_eq!(self.heap_id, heap.id(), "Local used with a different Heap");
+        let id = self.id(heap);
         DebugValue {
             heap,
-            value: T::into_value_raw(self.id),
+            value: T::into_value_raw(id),
         }
     }
 }
@@ -1123,13 +1092,13 @@ impl<'scope> AnyLocal<'scope> {
     }
 
     #[inline]
-    pub(crate) fn any_id(self) -> AnyId {
+    pub(crate) fn any_id(self, heap: &Heap) -> AnyId {
+        assert_eq!(
+            self.heap_id,
+            heap.id(),
+            "AnyLocal used with a different Heap"
+        );
         self.id
-    }
-
-    #[inline]
-    pub(crate) fn heap_id(self) -> u64 {
-        self.heap_id
     }
 
     #[inline]
@@ -1152,22 +1121,13 @@ impl<'scope> AnyLocal<'scope> {
 
     #[inline]
     pub fn as_ref<'h>(self, heap: &'h Heap) -> AnyRef<'h> {
-        assert_eq!(
-            self.heap_id,
-            heap.id(),
-            "AnyLocal used with a different Heap"
-        );
-        AnyRef::new(heap, self.id)
+        AnyRef::new(heap, self.any_id(heap))
     }
 
     #[inline]
     pub fn root(self, heap: &mut Heap) -> AnyRoot {
-        assert_eq!(
-            self.heap_id,
-            heap.id(),
-            "AnyLocal used with a different Heap"
-        );
-        heap.root_any(self.id)
+        let id = self.any_id(heap);
+        heap.root_any(id)
     }
 }
 
@@ -1189,54 +1149,49 @@ impl<'outer> EscapeSlot<'outer> {
         }
     }
 
-    /// Writes `local` into the outer scope's reserved slot and returns a handle bound to `'outer`.
     #[inline]
-    pub fn escape<T: Managed>(self, heap: &mut Heap, local: Local<'_, T>) -> Local<'outer, T> {
+    fn slot_index(&self, heap: &Heap) -> usize {
         assert_eq!(
             self.heap_id,
             heap.id(),
             "EscapeSlot used with a different Heap"
         );
-        assert_eq!(
-            local.heap_id(),
-            self.heap_id,
-            "Local used with a different Heap"
-        );
-        heap.set_handle_slot(self.slot_index, T::into_any_id(local.id()));
-        Local::from_id(local.id(), self.heap_id)
+        self.slot_index
+    }
+
+    /// Writes `local` into the outer scope's reserved slot and returns a handle bound to `'outer`.
+    #[inline]
+    pub fn escape<T: Managed>(self, heap: &mut Heap, local: Local<'_, T>) -> Local<'outer, T> {
+        let slot_index = self.slot_index(heap);
+        let id = local.id(heap);
+        heap.set_handle_slot(slot_index, T::into_any_id(id));
+        Local::from_id(id, self.heap_id)
     }
 
     /// Writes `local` into the outer scope's reserved slot and returns an [`AnyLocal<'outer>`].
     #[inline]
     pub fn escape_any(self, heap: &mut Heap, local: AnyLocal<'_>) -> AnyLocal<'outer> {
-        assert_eq!(
-            self.heap_id,
-            heap.id(),
-            "EscapeSlot used with a different Heap"
-        );
-        assert_eq!(
-            local.heap_id(),
-            self.heap_id,
-            "AnyLocal used with a different Heap"
-        );
-        heap.set_handle_slot(self.slot_index, local.any_id());
-        AnyLocal::from_id(local.any_id(), self.heap_id)
+        let slot_index = self.slot_index(heap);
+        let id = local.any_id(heap);
+        heap.set_handle_slot(slot_index, id);
+        AnyLocal::from_id(id, self.heap_id)
     }
 
     /// Writes `value` into the outer scope's reserved slot if it is an object and returns a [`Value<'outer>`].
     #[inline]
     pub fn escape_value(self, heap: &mut Heap, value: Value<'_>) -> Value<'outer> {
-        assert_eq!(
-            self.heap_id,
-            heap.id(),
-            "EscapeSlot used with a different Heap"
-        );
         match value {
-            Value::Nil => Value::Nil,
-            Value::Bool(val) => Value::Bool(val),
-            Value::Int(val) => Value::Int(val),
-            Value::Float(val) => Value::Float(val),
             Value::Object(obj) => Value::Object(self.escape_any(heap, obj)),
+            other => {
+                let _ = self.slot_index(heap);
+                match other {
+                    Value::Nil => Value::Nil,
+                    Value::Bool(val) => Value::Bool(val),
+                    Value::Int(val) => Value::Int(val),
+                    Value::Float(val) => Value::Float(val),
+                    Value::Object(_) => unreachable!(),
+                }
+            }
         }
     }
 }
@@ -1263,21 +1218,23 @@ impl<'scope, T: Managed> LocalSlot<'scope, T> {
         }
     }
 
-    /// Overwrites this slot with `local` and returns a handle tied to the borrow of `self`.
     #[inline]
-    pub fn set<'slot>(&'slot mut self, heap: &mut Heap, local: Local<'_, T>) -> Local<'slot, T> {
+    fn slot_index(&self, heap: &Heap) -> usize {
         assert_eq!(
             self.heap_id,
             heap.id(),
             "LocalSlot used with a different Heap"
         );
-        assert_eq!(
-            local.heap_id(),
-            self.heap_id,
-            "Local used with a different Heap"
-        );
-        heap.set_handle_slot(self.slot_index, T::into_any_id(local.id()));
-        Local::from_id(local.id(), self.heap_id)
+        self.slot_index
+    }
+
+    /// Overwrites this slot with `local` and returns a handle tied to the borrow of `self`.
+    #[inline]
+    pub fn set<'slot>(&'slot mut self, heap: &mut Heap, local: Local<'_, T>) -> Local<'slot, T> {
+        let slot_index = self.slot_index(heap);
+        let id = local.id(heap);
+        heap.set_handle_slot(slot_index, T::into_any_id(id));
+        Local::from_id(id, self.heap_id)
     }
 
     /// Allocates `value` on `heap`, writes it directly into this slot, and returns a handle
@@ -1288,25 +1245,16 @@ impl<'scope, T: Managed> LocalSlot<'scope, T> {
         heap: &mut Heap,
         value: T,
     ) -> Local<'slot, T> {
-        assert_eq!(
-            self.heap_id,
-            heap.id(),
-            "LocalSlot used with a different Heap"
-        );
+        let slot_index = self.slot_index(heap);
         let id = heap.alloc(value);
-        heap.set_handle_slot(self.slot_index, T::into_any_id(id));
+        heap.set_handle_slot(slot_index, T::into_any_id(id));
         Local::from_id(id, self.heap_id)
     }
 
     /// Borrows the current object stored in this slot, if any.
     #[inline]
     pub fn get<'slot>(&'slot self, heap: &Heap) -> Option<Local<'slot, T>> {
-        assert_eq!(
-            self.heap_id,
-            heap.id(),
-            "LocalSlot used with a different Heap"
-        );
-        let any = heap.handle_slot(self.slot_index)?;
+        let any = heap.handle_slot(self.slot_index(heap))?;
         let id = T::try_from_any_id(any).expect("LocalSlot holds matching type");
         Some(Local::from_id(id, self.heap_id))
     }
@@ -1314,12 +1262,8 @@ impl<'scope, T: Managed> LocalSlot<'scope, T> {
     /// Clears this slot so the previously rooted object can be collected.
     #[inline]
     pub fn clear(&mut self, heap: &mut Heap) {
-        assert_eq!(
-            self.heap_id,
-            heap.id(),
-            "LocalSlot used with a different Heap"
-        );
-        heap.clear_handle_slot(self.slot_index);
+        let slot_index = self.slot_index(heap);
+        heap.clear_handle_slot(slot_index);
     }
 }
 
@@ -1342,15 +1286,20 @@ impl<'scope> ValueSlot<'scope> {
         }
     }
 
-    /// Overwrites this slot with `value` and returns a handle tied to the borrow of `self`.
     #[inline]
-    pub fn set<'slot>(&'slot mut self, heap: &mut Heap, value: Value<'_>) -> Value<'slot> {
+    fn slot_index(&self, heap: &Heap) -> usize {
         assert_eq!(
             self.heap_id,
             heap.id(),
             "ValueSlot used with a different Heap"
         );
-        let raw = value.raw();
+        self.slot_index
+    }
+
+    /// Overwrites this slot with `value` and returns a handle tied to the borrow of `self`.
+    #[inline]
+    pub fn set<'slot>(&'slot mut self, heap: &mut Heap, value: Value<'_>) -> Value<'slot> {
+        let raw = value.raw(heap);
         self.write_raw(heap, raw)
     }
 
@@ -1360,16 +1309,12 @@ impl<'scope> ValueSlot<'scope> {
         heap: &mut Heap,
         raw: ValueRaw,
     ) -> Value<'slot> {
-        assert_eq!(
-            self.heap_id,
-            heap.id(),
-            "ValueSlot used with a different Heap"
-        );
+        let slot_index = self.slot_index(heap);
         self.value = raw;
         if let Some(any) = raw.as_any_id() {
-            heap.set_handle_slot(self.slot_index, any);
+            heap.set_handle_slot(slot_index, any);
         } else {
-            heap.clear_handle_slot(self.slot_index);
+            heap.clear_handle_slot(slot_index);
         }
         Value::from_raw(raw, self.heap_id)
     }
@@ -1383,13 +1328,9 @@ impl<'scope> ValueSlot<'scope> {
     /// Resets this slot to `nil` and releases any rooted object.
     #[inline]
     pub fn clear(&mut self, heap: &mut Heap) {
-        assert_eq!(
-            self.heap_id,
-            heap.id(),
-            "ValueSlot used with a different Heap"
-        );
+        let slot_index = self.slot_index(heap);
         self.value = ValueRaw::Nil;
-        heap.clear_handle_slot(self.slot_index);
+        heap.clear_handle_slot(slot_index);
     }
 }
 

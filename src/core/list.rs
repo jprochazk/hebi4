@@ -17,8 +17,7 @@ pub fn map<'a>(
             let item = list.get(cx, index).expect("index is within list bounds");
             let ret = cx.call(callee, (item,))?;
             new_list
-                .as_mut(cx)
-                .set(index, ret)
+                .set(cx, index, ret)
                 .expect("index is within new_list bounds");
 
             // NOTE: the old list's size can change because the
@@ -41,7 +40,7 @@ pub fn append<'a>(
     list: Local<'a, List>,
     value: Value<'a>,
 ) -> Local<'a, List> {
-    list.as_mut(cx).push(value);
+    list.push(cx, value);
     list
 }
 
@@ -50,7 +49,8 @@ pub fn list_len(cx: &mut Context, list: Local<List>) -> i64 {
 }
 
 pub fn list_iter<'a>(cx: &mut Context<'a>, list: Local<'a, List>) -> Local<'a, HostFunction> {
-    let iter_id = make_list_iter_raw(cx.heap_mut(), list.id());
+    let list_id = list.id(cx.heap());
+    let iter_id = make_list_iter_raw(cx.heap_mut(), list_id);
     cx.heap_mut().push_handle(AnyId::HostFunction(iter_id));
     Local::from_id(iter_id, cx.heap().id())
 }

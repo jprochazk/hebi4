@@ -1,0 +1,13 @@
+---
+source: src/vm/tests.rs
+expression: snapshot
+---
+SOURCE
+do {
+import {foo} from "test"
+
+foo()
+}
+
+OK
+"hello"

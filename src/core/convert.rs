@@ -61,7 +61,7 @@ pub fn to_float(val: Value) -> HebiResult<f64> {
     match val {
         Value::Int(val) => Ok(val as f64),
         Value::Float(val) => Ok(val),
-        _ => error("cannot convert value to int").into(),
+        _ => error("cannot convert value to float").into(),
     }
 }
 

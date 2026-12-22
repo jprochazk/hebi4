@@ -1,8 +1,0 @@
-//parse
-
-import module
-import module from "module"
-import module from module
-import {a,b,c} from module
-import {a,b,c} from "module"
-import {a as x, b as y, c as z} from "module"

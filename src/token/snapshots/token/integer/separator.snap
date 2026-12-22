@@ -1,0 +1,13 @@
+---
+source: src/token/tests.rs
+expression: snapshot
+---
+SOURCE
+//tokenize
+
+1_0
+
+TOKENS
+[
+    Integer("1_0", 12..15),
+]

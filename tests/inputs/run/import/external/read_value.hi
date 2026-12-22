@@ -1,0 +1,3 @@
+import {foo_new, foo_value} from "test3"
+let foo = foo_new(100)
+foo_value(foo)

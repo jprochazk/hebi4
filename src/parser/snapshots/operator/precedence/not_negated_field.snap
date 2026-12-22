@@ -1,0 +1,43 @@
+---
+source: src/parser/tests.rs
+expression: snapshot
+---
+SOURCE
+//parse
+
+not -a.b and not c
+
+OK
+Root(
+    [
+        StmtExpr(
+            Infix(
+                And,
+                Prefix(
+                    Not,
+                    Prefix(
+                        Minus,
+                        GetField(
+                            GetVar(
+                                Ident(
+                                    "a",
+                                ),
+                            ),
+                            Ident(
+                                "b",
+                            ),
+                        ),
+                    ),
+                ),
+                Prefix(
+                    Not,
+                    GetVar(
+                        Ident(
+                            "c",
+                        ),
+                    ),
+                ),
+            ),
+        ),
+    ],
+)

@@ -1,0 +1,15 @@
+---
+source: src/vm/tests.rs
+expression: snapshot
+---
+SOURCE
+do {
+let result = 11
+let operand = 4
+result %= 11 % operand
+result %= 2
+result
+}
+
+OK
+Int(0)

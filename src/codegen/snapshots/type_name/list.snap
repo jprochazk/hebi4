@@ -1,0 +1,17 @@
+---
+source: src/codegen/tests.rs
+expression: snapshot
+---
+SOURCE
+do {
+type_name([])
+}
+
+OK
+.fn @main
+  params 0
+  stack 2
+  .code
+  0  llist r1, 0
+  1  call r0, type_name
+  2  ret

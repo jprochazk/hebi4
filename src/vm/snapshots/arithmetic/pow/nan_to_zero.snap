@@ -1,0 +1,12 @@
+---
+source: src/vm/tests.rs
+expression: snapshot
+---
+SOURCE
+do {
+let nan = parse_float("NaN")
+pow(nan, 0)
+}
+
+OK
+Float(1.0)

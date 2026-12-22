@@ -1,0 +1,34 @@
+---
+source: src/parser/tests.rs
+expression: snapshot
+---
+SOURCE
+//parse
+
+let expr = do { 1 + 1 }
+
+OK
+Root(
+    [
+        Var(
+            Ident(
+                "expr",
+            ),
+            Block(
+                [
+                    StmtExpr(
+                        Infix(
+                            Add,
+                            Int32(
+                                1,
+                            ),
+                            Int32(
+                                1,
+                            ),
+                        ),
+                    ),
+                ],
+            ),
+        ),
+    ],
+)

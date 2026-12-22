@@ -1,0 +1,12 @@
+---
+source: src/codegen/tests.rs
+expression: snapshot
+---
+SOURCE
+//module
+f()
+
+ERROR
+could not resolve name
+2 |  f()
+  |  ^

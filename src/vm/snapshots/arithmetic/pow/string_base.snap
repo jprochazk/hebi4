@@ -1,0 +1,11 @@
+---
+source: src/vm/tests.rs
+expression: snapshot
+---
+SOURCE
+do {
+try(fn() { pow("a", 2) })
+}
+
+OK
+"error (16..27): mismatched type, expected Int|Float got Str"

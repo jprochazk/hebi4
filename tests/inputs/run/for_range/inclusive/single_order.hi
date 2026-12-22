@@ -1,0 +1,5 @@
+let result = []
+for i in 5..=5 {
+  append(result, i)
+}
+result

@@ -1,0 +1,83 @@
+---
+source: src/parser/tests.rs
+expression: snapshot
+---
+SOURCE
+//parse
+
+loop {
+  loop {
+    if arr[j] < arr[min_idx] { min_idx = j }
+    break
+  }
+  break
+}
+
+OK
+Root(
+    [
+        Loop(
+            [
+                Loop(
+                    [
+                        StmtExpr(
+                            IfSimple(
+                                Infix(
+                                    Lt,
+                                    GetIndex(
+                                        GetVar(
+                                            Ident(
+                                                "arr",
+                                            ),
+                                        ),
+                                        GetVar(
+                                            Ident(
+                                                "j",
+                                            ),
+                                        ),
+                                    ),
+                                    GetIndex(
+                                        GetVar(
+                                            Ident(
+                                                "arr",
+                                            ),
+                                        ),
+                                        GetVar(
+                                            Ident(
+                                                "min_idx",
+                                            ),
+                                        ),
+                                    ),
+                                ),
+                                None,
+                                [
+                                    StmtExpr(
+                                        SetVar(
+                                            None,
+                                            GetVar(
+                                                Ident(
+                                                    "min_idx",
+                                                ),
+                                            ),
+                                            GetVar(
+                                                Ident(
+                                                    "j",
+                                                ),
+                                            ),
+                                        ),
+                                    ),
+                                ],
+                            ),
+                        ),
+                        StmtExpr(
+                            Break,
+                        ),
+                    ],
+                ),
+                StmtExpr(
+                    Break,
+                ),
+            ],
+        ),
+    ],
+)

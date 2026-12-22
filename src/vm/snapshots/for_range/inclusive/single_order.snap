@@ -1,0 +1,15 @@
+---
+source: src/vm/tests.rs
+expression: snapshot
+---
+SOURCE
+do {
+let result = []
+for i in 5..=5 {
+  append(result, i)
+}
+result
+}
+
+OK
+[Int(5)]

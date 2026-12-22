@@ -1,0 +1,10 @@
+---
+source: src/vm/tests.rs
+expression: snapshot
+---
+SOURCE
+//module
+type_name(fn(){})
+
+OK
+"Closure"

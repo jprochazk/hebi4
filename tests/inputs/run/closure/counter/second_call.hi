@@ -1,0 +1,13 @@
+fn counter() {
+  let n = 0
+
+  return (fn() {
+    let v = n
+    n += 1
+    v
+  })
+}
+
+let c = counter()
+c()
+c()

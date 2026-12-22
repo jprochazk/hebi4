@@ -1,0 +1,22 @@
+---
+source: src/parser/tests.rs
+expression: snapshot
+---
+SOURCE
+//parse
+
+import http_module from "http"
+
+OK
+Root(
+    [
+        ImportBare(
+            Str(
+                "http",
+            ),
+            Ident(
+                "http_module",
+            ),
+        ),
+    ],
+)

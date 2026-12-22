@@ -1,6 +1,0 @@
-//parse
-
-let one = 1.0
-let pi = 3.14
-let exp = 2e10
-let n_exp = 2e-10

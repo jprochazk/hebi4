@@ -1,0 +1,11 @@
+---
+source: src/vm/tests.rs
+expression: snapshot
+---
+SOURCE
+do {
+pow(4, -2)
+}
+
+OK
+Float(0.0625)

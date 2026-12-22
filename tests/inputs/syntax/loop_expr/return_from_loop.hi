@@ -1,0 +1,11 @@
+//parse
+
+fn find(arr, target, low, high) {
+  loop {
+    if low > high { break }
+    let mid = (low + high) / 2
+    if arr[mid] == target { return mid }
+    low = mid + 1
+  }
+  return -1
+}

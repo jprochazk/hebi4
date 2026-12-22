@@ -1,0 +1,11 @@
+---
+source: src/vm/tests.rs
+expression: snapshot
+---
+SOURCE
+do {
+lines("foo\nbar\n\r\nbaz\n")
+}
+
+OK
+["foo", "bar", "", "baz"]

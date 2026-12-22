@@ -1,7 +1,0 @@
-//parse
-
-fn test() {}
-
-fn test(a, b, c) {}
-
-fn test(a, b, c,) {}

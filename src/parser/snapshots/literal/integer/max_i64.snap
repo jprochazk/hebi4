@@ -1,0 +1,19 @@
+---
+source: src/parser/tests.rs
+expression: snapshot
+---
+SOURCE
+//parse
+
+9_223_372_036_854_775_807
+
+OK
+Root(
+    [
+        StmtExpr(
+            Int64(
+                9223372036854775807,
+            ),
+        ),
+    ],
+)

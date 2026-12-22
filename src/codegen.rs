@@ -943,14 +943,13 @@ impl<'a> ForwardLabel<'a> {
     fn bind(self, f: &mut FunctionState<'a>) -> Result<()> {
         // if the label is unused, that means no `jmp` targets it,
         // therefore it is not actually a basic block entry.
-        if !self.patch_targets.is_empty() {
-            f.enter_basic_block();
+        if self.patch_targets.is_empty() {
+            return Ok(());
         }
 
+        f.enter_basic_block();
         let pos = f.code.len();
-        if !self.patch_targets.is_empty() {
-            f.dbg.labels.push(pos as u32);
-        }
+        f.dbg.labels.push(pos as u32);
         let span = *f.dbg.spans.last().unwrap();
         for target in self.patch_targets {
             let offset = Imm24s::try_from((pos - target) as isize)
@@ -1108,7 +1107,9 @@ impl<'a> FunctionState<'a> {
             reg,
             mutability,
         });
-        self.dbg.locals.push(Local { span, reg });
+        if !name.starts_with('@') {
+            self.dbg.locals.push(Local { span, reg });
+        }
     }
 
     fn declare_upvalue(
@@ -1199,12 +1200,13 @@ impl<'a> FunctionState<'a> {
             return None;
         }
 
-        if let Some(prev_insn) = self.code.last().copied() {
-            let prev_insn_index = self.code.len() - 1;
+        let prev_insn = self.code.last().copied();
+        if is_basic_block_exit(prev_insn, insn) {
+            self.leave_basic_block();
+        }
 
-            if is_basic_block_exit(prev_insn, insn) {
-                self.leave_basic_block();
-            }
+        if let Some(prev_insn) = prev_insn {
+            let prev_insn_index = self.code.len() - 1;
 
             // Combine `prev_insn` and `insn` only if `insn` is not a jump target.
             // If a jump targets `insn`, folding `insn` into `prev_insn` would
@@ -1934,19 +1936,15 @@ fn emit_stmt_while<'a>(m: &mut State<'a>, while_: Node<ast::While>) -> Result<()
 
     let mut loop_ = f!(m).loop_.take().expect("some loop");
 
-    let mut targets = BranchTargets {
-        next: loop_.exit,
-        body: ForwardLabel::new(m.buf),
-    };
+    let mut body = ForwardLabel::new(m.buf);
 
     let tmp = fresh_reg(m, cond_span)?;
-    emit_if_cond(m, cond, tmp, &mut targets)?;
-    emit_forward_jmp(m, cond_span, &mut targets.next);
+    emit_if_cond(m, cond, tmp, &mut body, &mut loop_.exit)?;
+    emit_forward_jmp(m, cond_span, &mut loop_.exit);
     free_reg(m, tmp);
 
-    targets.body.bind(f!(m))?;
+    body.bind(f!(m))?;
 
-    loop_.exit = targets.next;
     f!(m).loop_ = Some(loop_);
 
     m.begin_scope();
@@ -2020,11 +2018,12 @@ fn emit_stmt_for_range<'a>(
     let control = fresh_var(m, start.span(m.ast))?;
     let control_v = eval_expr_reuse(m, start, control)?;
     value_force_reg(m, control_v, control)?;
-    let _ = m.declare_local_in(item.get(m.ast), control, item.span(m.ast), Immutable)?;
 
     let end = fresh_var(m, end_node.span(m.ast))?;
     let end_v = eval_expr_reuse(m, end_node, end)?;
     value_force_reg(m, end_v, end)?;
+
+    let _ = m.declare_local_in(item.get(m.ast), control, item.span(m.ast), Immutable)?;
     let _ = m.declare_local_in("@end", end, item.span(m.ast), Immutable)?;
 
     let prev_loop = m.begin_loop(ForwardLoopEntry);
@@ -2455,16 +2454,14 @@ fn emit_if<'a>(
         // if <cond> do <body> else <tail>
         If::Simple(node) => {
             // TODO(clean): dedup
-            let mut targets = BranchTargets {
-                next: ForwardLabel::new(m.buf),
-                body: ForwardLabel::new(m.buf),
-            };
+            let mut next = ForwardLabel::new(m.buf);
+            let mut body = ForwardLabel::new(m.buf);
 
             // if the condition is true, execute `body`. otherwise, `jmp` to `tail`.
-            emit_if_cond(m, node.cond(m.ast), out, &mut targets)?;
-            emit_forward_jmp(m, span, &mut targets.next);
+            emit_if_cond(m, node.cond(m.ast), out, &mut body, &mut next)?;
+            emit_forward_jmp(m, span, &mut next);
 
-            targets.body.bind(f!(m))?;
+            body.bind(f!(m))?;
 
             emit_body(m, node.body(m.ast))?;
 
@@ -2474,7 +2471,7 @@ fn emit_if<'a>(
                 emit_forward_jmp(m, span, &mut exit);
             }
 
-            targets.next.bind(f!(m))?;
+            next.bind(f!(m))?;
 
             if let Some(tail) = tail {
                 emit_body(m, tail.body(m.ast))?;
@@ -2491,16 +2488,14 @@ fn emit_if<'a>(
             let mut branches = node.branches(m.ast).iter().peekable();
 
             while let Some(branch) = branches.next() {
-                let mut targets = BranchTargets {
-                    next: ForwardLabel::new(m.buf),
-                    body: ForwardLabel::new(m.buf),
-                };
+                let mut next = ForwardLabel::new(m.buf);
+                let mut body = ForwardLabel::new(m.buf);
 
                 // if the condition is true, execute `body`. otherwise, `jmp` to `tail`.
-                emit_if_cond(m, branch.cond(m.ast), out, &mut targets)?;
-                emit_forward_jmp(m, span, &mut targets.next);
+                emit_if_cond(m, branch.cond(m.ast), out, &mut body, &mut next)?;
+                emit_forward_jmp(m, span, &mut next);
 
-                targets.body.bind(f!(m))?;
+                body.bind(f!(m))?;
 
                 emit_body(m, branch.body(m.ast))?;
 
@@ -2509,7 +2504,7 @@ fn emit_if<'a>(
                     emit_forward_jmp(m, span, &mut exit);
                 }
 
-                targets.next.bind(f!(m))?;
+                next.bind(f!(m))?;
             }
 
             if let Some(tail) = tail {
@@ -2525,18 +2520,14 @@ fn emit_if<'a>(
     Ok(Value::dynamic(out, span))
 }
 
-struct BranchTargets<'a> {
-    next: ForwardLabel<'a>,
-    body: ForwardLabel<'a>,
-}
-
 fn emit_if_cond<'a>(
     m: &mut State<'a>,
     node: Node<ast::Expr>,
     dst: Reg,
-    targets: &mut BranchTargets<'a>,
+    on_true: &mut ForwardLabel<'a>,
+    on_false: &mut ForwardLabel<'a>,
 ) -> Result<()> {
-    emit_if_cond_inner(m, node, dst, false, targets)
+    emit_if_cond_inner(m, node, dst, false, on_true, on_false)
 }
 
 fn emit_if_cond_inner<'a>(
@@ -2544,61 +2535,27 @@ fn emit_if_cond_inner<'a>(
     node: Node<ast::Expr>,
     dst: Reg,
     negated: bool,
-    targets: &mut BranchTargets<'a>,
+    on_true: &mut ForwardLabel<'a>,
+    on_false: &mut ForwardLabel<'a>,
 ) -> Result<()> {
     let span = node.span(m.ast);
     use ast::InfixOp as Op;
     match node.kind(m.ast) {
         ast::ExprKind::Infix(node) if node.op(m.ast).is_logical() => {
-            match (node.op(m.ast), negated) {
-                (Op::And, false) => {
-                    emit_if_cond_inner(m, node.lhs(m.ast), dst, false, targets)?;
-                    emit_forward_jmp(m, span, &mut targets.next);
-                    emit_if_cond_inner(m, node.rhs(m.ast), dst, false, targets)?;
-                    // `rhs` jmp is emitted by caller
-
-                    Ok(())
+            let mut rhs_label = ForwardLabel::new(m.buf);
+            match node.op(m.ast) {
+                Op::And => {
+                    emit_if_cond_inner(m, node.lhs(m.ast), dst, false, &mut rhs_label, on_false)?;
+                    emit_forward_jmp(m, span, on_false);
+                    rhs_label.bind(f!(m))?;
+                    emit_if_cond_inner(m, node.rhs(m.ast), dst, negated, on_true, on_false)
                 }
-                (Op::And, true) => {
-                    // de morgan says: not(lhs and rhs) == not(lhs) or not(rhs)
-                    // semantics:
-                    //   if not(lhs) do body()
-                    //   else if not(rhs) do body()
-                    //   end
-                    emit_if_cond_inner(m, node.lhs(m.ast), dst, false, targets)?;
-                    emit_forward_jmp(m, span, &mut targets.body);
-                    emit_if_cond_inner(m, node.rhs(m.ast), dst, true, targets)?;
-                    // `rhs` jmp is emitted by caller
-
-                    Ok(())
+                Op::Or => {
+                    emit_if_cond_inner(m, node.lhs(m.ast), dst, true, on_true, &mut rhs_label)?;
+                    emit_forward_jmp(m, span, on_true);
+                    rhs_label.bind(f!(m))?;
+                    emit_if_cond_inner(m, node.rhs(m.ast), dst, negated, on_true, on_false)
                 }
-
-                (Op::Or, false) => {
-                    // semantics:
-                    //   if lhs do body()
-                    //   else if rhs do body()
-                    //   end
-                    emit_if_cond_inner(m, node.lhs(m.ast), dst, true, targets)?;
-                    emit_forward_jmp(m, span, &mut targets.body);
-                    emit_if_cond_inner(m, node.rhs(m.ast), dst, false, targets)?;
-                    // `rhs` jmp is emitted by caller
-
-                    Ok(())
-                }
-                (Op::Or, true) => {
-                    // de morgan says: not(lhs or rhs) == not(lhs) and not(rhs)
-                    // semantics:
-                    //   if not(lhs) do
-                    //     if not(rhs) do body() end
-                    //   end
-                    emit_if_cond_inner(m, node.lhs(m.ast), dst, true, targets)?;
-                    emit_forward_jmp(m, span, &mut targets.next);
-                    emit_if_cond_inner(m, node.rhs(m.ast), dst, true, targets)?;
-                    // `rhs` jmp is emitted by caller
-
-                    Ok(())
-                }
-
                 _ => unreachable!(),
             }
         }
@@ -2686,10 +2643,10 @@ fn emit_if_cond_inner<'a>(
         }
 
         ast::ExprKind::Prefix(node) if node.op(m.ast) == ast::PrefixOp::Not => {
-            emit_if_cond_inner(m, node.rhs(m.ast), dst, !negated, targets)
+            emit_if_cond_inner(m, node.rhs(m.ast), dst, !negated, on_false, on_true)
         }
 
-        _ => emit_if_cond_generic(m, node, dst, negated, targets),
+        _ => emit_if_cond_generic(m, node, dst, negated),
     }
 }
 
@@ -2698,7 +2655,6 @@ fn emit_if_cond_generic<'a>(
     node: Node<ast::Expr>,
     dst: Reg,
     negated: bool,
-    targets: &mut BranchTargets<'a>,
 ) -> Result<()> {
     let span = node.span(m.ast);
     // we don't know what `node` holds, so we have to emit it into `dst`
@@ -3369,16 +3325,22 @@ fn eval_expr_infix<'a>(
     let (lhs, rhs) = if lhs.is_const() {
         let rhs = eval_expr(m, node.rhs(m.ast))?;
         if rhs.is_const() {
-            if dst.is_none() {
-                free_reg(m, out);
+            if let Some(folded) = const_eval_expr_infix_arith(op, lhs, rhs, span) {
+                if dst.is_none() {
+                    free_reg(m, out);
+                }
+                return Ok(folded);
             }
-            return const_eval_expr_infix_arith(op, lhs, rhs, span);
+
+            let lhs = Operand::Reg(value_to_reg_reuse(m, lhs, out)?);
+            let rhs = value_to_operand(m, rhs)?;
+            (lhs, rhs)
+        } else {
+            let lhs = value_to_operand_reuse(m, lhs, out)?;
+            let rhs = value_to_operand(m, rhs)?;
+
+            (lhs, rhs)
         }
-
-        let lhs = value_to_operand_reuse(m, lhs, out)?;
-        let rhs = value_to_operand(m, rhs)?;
-
-        (lhs, rhs)
     } else {
         let lhs = value_to_operand_reuse(m, lhs, out)?;
 
@@ -3449,64 +3411,33 @@ fn const_eval_expr_infix_arith<'a>(
     lhs: Value<'a>,
     rhs: Value<'a>,
     span: Span,
-) -> Result<Value<'a>> {
-    // both sides are constants, return a constant.
+) -> Option<Value<'a>> {
+    // both sides are constants, return a constant if evaluation succeeds.
     use ast::InfixOp as Op;
-    let (iop, fop, desc): (
-        fn(i64, i64) -> Result<i64, &'static str>,
-        fn(f64n, f64n) -> f64n,
-        &'static str,
-    ) = match op {
-        Op::Add => (|a, b| Ok(a.wrapping_add(b)), |a, b| a + b, "+"),
-        Op::Sub => (|a, b| Ok(a.wrapping_sub(b)), |a, b| a - b, "-"),
-        Op::Mul => (|a, b| Ok(a.wrapping_mul(b)), |a, b| a * b, "*"),
+    let (iop, fop): (fn(i64, i64) -> Option<i64>, fn(f64n, f64n) -> f64n) = match op {
+        Op::Add => (|a, b| Some(a.wrapping_add(b)), |a, b| a + b),
+        Op::Sub => (|a, b| Some(a.wrapping_sub(b)), |a, b| a - b),
+        Op::Mul => (|a, b| Some(a.wrapping_mul(b)), |a, b| a * b),
         Op::Div => (
-            |a: i64, b: i64| {
-                if b == 0 {
-                    Err("evaluation would fail: cannot divide by zero")
-                } else {
-                    Ok(a.wrapping_div(b))
-                }
-            },
+            |a: i64, b: i64| (b != 0).then(|| a.wrapping_div(b)),
             |a, b| a / b,
-            "/",
         ),
         Op::Rem => (
-            |a: i64, b: i64| {
-                if b == 0 {
-                    Err("evaluation would fail: cannot divide by zero")
-                } else {
-                    Ok(a.wrapping_rem(b))
-                }
-            },
+            |a: i64, b: i64| (b != 0).then(|| a.wrapping_rem(b)),
             |a, b| a % b,
-            "%",
         ),
         op => unreachable!("ICE: invalid op in infix: {op:?}"),
     };
 
     use ValueKind as V;
     let v = match (lhs.kind, rhs.kind) {
-        (V::Int(lhs), V::Int(rhs)) => {
-            Value::int(iop(lhs, rhs).map_err(|err| error_span(err, span))?, span)
-        }
+        (V::Int(lhs), V::Int(rhs)) => Value::int(iop(lhs, rhs)?, span),
         (V::Float(lhs), V::Float(rhs)) => Value::float(fop(lhs, rhs), span),
         (V::Float(lhs), V::Int(rhs)) => Value::float(fop(lhs, f64n::new(rhs as f64)), span),
         (V::Int(lhs), V::Float(rhs)) => Value::float(fop(f64n::new(lhs as f64), rhs), span),
-        _ => {
-            return error_span(
-                format!(
-                    "evaluation would fail with a type mismatch: {} {} {}",
-                    lhs.type_name(),
-                    desc,
-                    rhs.type_name()
-                ),
-                span,
-            )
-            .into();
-        }
+        _ => return None,
     };
-    Ok(v)
+    Some(v)
 }
 
 fn eval_expr_infix_logical<'a>(
@@ -3582,11 +3513,13 @@ fn eval_expr_infix_comparison<'a>(
     let lhs = eval_expr_reuse(m, node.lhs(m.ast), out)?;
     let (lhs, rhs) = if lhs.is_const() {
         let rhs = eval_expr(m, node.rhs(m.ast))?;
-        if rhs.is_const() {
+        if rhs.is_const()
+            && let Some(folded) = const_eval_expr_infix_comparison(op, lhs, rhs, span)
+        {
             if dst.is_none() {
                 free_reg(m, out);
             }
-            return const_eval_expr_infix_comparison(op, lhs, rhs, span);
+            return Ok(folded);
         }
 
         let lhs = value_to_reg_reuse(m, lhs, out)?;
@@ -3638,8 +3571,8 @@ fn const_eval_expr_infix_comparison<'a>(
     lhs: Value<'a>,
     rhs: Value<'a>,
     span: Span,
-) -> Result<Value<'a>> {
-    // both sides are constants, return a constant.
+) -> Option<Value<'a>> {
+    // both sides are constants, return a constant if evaluation succeeds.
     use ast::InfixOp as Op;
 
     macro_rules! op {
@@ -3677,20 +3610,14 @@ fn const_eval_expr_infix_comparison<'a>(
         (V::Float(lhs), V::Int(rhs)) => Value::bool(flt_op(lhs.get(), rhs as f64), span),
         (V::Int(lhs), V::Float(rhs)) => Value::bool(flt_op(lhs as f64, rhs.get()), span),
         (V::Str(lhs), V::Str(rhs)) => Value::bool(str_op(lhs, rhs), span),
-        _ => {
-            return error_span(
-                format!(
-                    "evaluation would fail with a type mismatch: cannot compare {} and {}",
-                    lhs.type_name(),
-                    rhs.type_name()
-                ),
-                span,
-            )
-            .into();
-        }
+        _ => match op {
+            Op::Eq => Value::bool(false, span),
+            Op::Ne => Value::bool(true, span),
+            _ => return None,
+        },
     };
 
-    Ok(v)
+    Some(v)
 }
 
 fn eval_expr_prefix<'a>(
@@ -3703,11 +3630,13 @@ fn eval_expr_prefix<'a>(
     let rhs = eval_expr_reuse(m, node.rhs(m.ast), out)?;
     let op = node.op(m.ast);
 
-    let result = if rhs.is_const() {
+    let result = if rhs.is_const()
+        && let Some(folded) = const_eval_expr_prefix(op, rhs, span)
+    {
         if dst.is_none() {
             free_reg(m, out);
         }
-        const_eval_expr_prefix(op, rhs, span)?
+        folded
     } else {
         let rhs = value_to_reg_reuse(m, rhs, out)?;
 
@@ -3729,7 +3658,11 @@ fn eval_expr_prefix<'a>(
     Ok(result)
 }
 
-fn const_eval_expr_prefix<'a>(op: ast::PrefixOp, rhs: Value<'a>, span: Span) -> Result<Value<'a>> {
+fn const_eval_expr_prefix<'a>(
+    op: ast::PrefixOp,
+    rhs: Value<'a>,
+    span: Span,
+) -> Option<Value<'a>> {
     use ValueKind as V;
     use ast::PrefixOp as Op;
 
@@ -3737,35 +3670,15 @@ fn const_eval_expr_prefix<'a>(op: ast::PrefixOp, rhs: Value<'a>, span: Span) -> 
 
     let result = match op {
         Op::Minus => match rhs.kind {
-            V::Nil => {
-                return error_span(
-                    format!("evaluation would fail with a type error: cannot invert nil"),
-                    span,
-                )
-                .into();
-            }
-            V::Bool(_) => {
-                return error_span(
-                    format!("evaluation would fail with a type error: cannot invert bool"),
-                    span,
-                )
-                .into();
-            }
             V::Int(v) => Value::int(v.wrapping_neg(), span),
             V::Float(v) => Value::float(f64n::new(-v.get()), span),
-            V::Str(_) => {
-                return error_span(
-                    format!("evaluation would fail with a type error: cannot invert str"),
-                    span,
-                )
-                .into();
-            }
-            V::Dynamic(reg) => unreachable!("ICE: const eval on a register"),
+            V::Nil | V::Bool(_) | V::Str(_) => return None,
+            V::Dynamic(_) => unreachable!("ICE: const eval on a register"),
         },
         Op::Not => Value::bool(!rhs.coerce_bool(), span),
     };
 
-    Ok(result)
+    Some(result)
 }
 
 fn eval_expr_list<'a>(
@@ -3824,7 +3737,7 @@ fn eval_expr_table<'a>(
         let value = eval_expr(m, entry.value(m.ast))?;
         let value = value_to_reg(m, value)?;
 
-        let key = value_to_operand(m, Value::str(key, key_node.span(m.ast)))?;
+        let key = str_to_operand(m, key, key_node.span(m.ast), None)?;
         match key {
             Operand::Reg(key) => m.emit(asm::skey(dst, key, value), entry_span),
             Operand::Const(key) => m.emit(asm::skeyc(dst, key, value), entry_span),
@@ -4041,7 +3954,7 @@ fn value_to_operand_maybe_reuse<'a>(
         ValueKind::Bool(inner) => bool_to_operand(m, inner, value.span, dst),
         ValueKind::Int(inner) => int_to_operand(m, inner, value.span, dst),
         ValueKind::Float(inner) => float_to_operand(m, inner, value.span, dst),
-        ValueKind::Str(inner) => str_to_operand(m, inner, value.span, dst),
+        ValueKind::Str(inner) => str_to_reg(m, inner, value.span, dst).map(Operand::Reg),
     }
 }
 
@@ -4266,9 +4179,9 @@ fn emit_backward_jmp<'a>(m: &mut State<'a>, span: Span, label: BackwardLabel) ->
     Ok(())
 }
 
-fn is_basic_block_exit(prev: Insn, insn: Insn) -> bool {
+fn is_basic_block_exit(prev: Option<Insn>, insn: Insn) -> bool {
     match insn.op() {
-        Opcode::Jmp if is_jump_condition(prev) => false,
+        Opcode::Jmp if prev.is_some_and(is_jump_condition) => false,
         Opcode::Jmp => true,
 
         // always a backward jump

@@ -1,7 +1,0 @@
-let a = 0
-let b = 1
-
-if a < b and b >= a {
-  return
-}
-

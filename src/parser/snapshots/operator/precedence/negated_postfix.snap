@@ -1,0 +1,41 @@
+---
+source: src/parser/tests.rs
+expression: snapshot
+---
+SOURCE
+//parse
+
+-a[0](1).c
+
+OK
+Root(
+    [
+        StmtExpr(
+            Prefix(
+                Minus,
+                GetField(
+                    Call(
+                        GetIndex(
+                            GetVar(
+                                Ident(
+                                    "a",
+                                ),
+                            ),
+                            Int32(
+                                0,
+                            ),
+                        ),
+                        [
+                            Int32(
+                                1,
+                            ),
+                        ],
+                    ),
+                    Ident(
+                        "c",
+                    ),
+                ),
+            ),
+        ),
+    ],
+)

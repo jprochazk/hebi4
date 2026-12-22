@@ -1,0 +1,41 @@
+---
+source: src/vm/tests.rs
+expression: snapshot
+---
+SOURCE
+//module
+let list = [1, 2]
+let iter = list_iter(list)
+iter()
+append(list, 3)
+iter()
+
+ERROR
+list size changed during iteration
+6 |  iter()
+  |  ^^^^^^
+
+
+DISASM:
+
+.fn @main
+  params 0
+  stack 4
+  .code
+   0  llist r1, 2
+   1  lsmi r2, 1
+   2  sidxn r1, 0, r2
+   3  lsmi r2, 2
+   4  sidxn r1, 1, r2
+   5  smvar m1, r1
+   6  lmvar r2, m1
+   7  call r1, list_iter
+   8  smvar m0, r1
+   9  lmvar r1, m0
+  10  call r1, r1, 0   ; dyn
+  11  lmvar r2, m1
+  12  lsmi r3, 3
+  13  call r1, append
+  14  lmvar r0, m0
+  15  call r0, r0, 0   ; dyn
+  16  ret

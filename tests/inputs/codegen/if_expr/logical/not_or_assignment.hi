@@ -1,0 +1,6 @@
+let a = 1
+let b = 2
+let result = 0
+
+if not ((a < b) or (a < b)) {} else { result += 1 }
+result

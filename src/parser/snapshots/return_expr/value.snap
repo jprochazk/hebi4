@@ -1,0 +1,23 @@
+---
+source: src/parser/tests.rs
+expression: snapshot
+---
+SOURCE
+//parse
+
+return 100
+
+OK
+Root(
+    [
+        StmtExpr(
+            Return(
+                Some(
+                    Int32(
+                        100,
+                    ),
+                ),
+            ),
+        ),
+    ],
+)

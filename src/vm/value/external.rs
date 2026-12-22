@@ -15,9 +15,9 @@ pub trait ExternData: std::fmt::Debug + 'static {
 #[macro_export]
 macro_rules! __impl_extern_data {
     ($T:ty) => {
-        impl $crate::vm::value::external::ExternData for $T {
+        impl $crate::value::external::ExternData for $T {
             fn type_name(&self) -> &'static str {
-                $crate::vm::value::external::short_type_name::<Self>()
+                $crate::value::external::short_type_name::<Self>()
             }
 
             fn as_any(&self) -> &dyn ::std::any::Any {

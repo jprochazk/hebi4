@@ -1,0 +1,11 @@
+---
+source: src/vm/tests.rs
+expression: snapshot
+---
+SOURCE
+do {
+parse_float("3.14")
+}
+
+OK
+Float(3.14)

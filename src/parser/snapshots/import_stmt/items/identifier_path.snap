@@ -1,0 +1,39 @@
+---
+source: src/parser/tests.rs
+expression: snapshot
+---
+SOURCE
+//parse
+
+import {a,b,c} from module
+
+OK
+Root(
+    [
+        Import(
+            Str(
+                "module",
+            ),
+            [
+                ImportItem(
+                    Ident(
+                        "a",
+                    ),
+                    None,
+                ),
+                ImportItem(
+                    Ident(
+                        "b",
+                    ),
+                    None,
+                ),
+                ImportItem(
+                    Ident(
+                        "c",
+                    ),
+                    None,
+                ),
+            ],
+        ),
+    ],
+)

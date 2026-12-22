@@ -1,0 +1,21 @@
+---
+source: src/codegen/tests.rs
+expression: snapshot
+---
+SOURCE
+//module
+let value = 0
+print(value)
+nil
+
+OK
+.fn @main
+  params 0
+  stack 3
+  .code
+  0  lsmi r1, 0
+  1  smvar m0, r1
+  2  lmvar r2, m0
+  3  call r1, print
+  4  lnil r0
+  5  ret

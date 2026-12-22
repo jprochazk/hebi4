@@ -1,0 +1,11 @@
+---
+source: src/vm/tests.rs
+expression: snapshot
+---
+SOURCE
+//module
+fn square(n) { n * n }
+map([2, 3], square)
+
+OK
+[Int(4), Int(9)]

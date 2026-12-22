@@ -38,7 +38,7 @@ fn parse_options(options: &str) -> Options {
     o
 }
 
-#[glob_test::glob("../../tests/inputs/codegen/*.hi")]
+#[glob_test::glob("../../tests/inputs/codegen/**/*.hi")]
 fn emitter(path: &Path) {
     let input = read_to_string(path).unwrap();
     let input = input.trim();
@@ -77,7 +77,7 @@ fn emitter(path: &Path) {
 
     #[cfg(not(miri))]
     {
-        insta::assert_snapshot!(snapshot);
+        crate::snapshot_settings(path).bind(|| insta::assert_snapshot!(snapshot));
         let _ = failure;
     }
 
@@ -94,6 +94,6 @@ fn emitter(path: &Path) {
 
 // #[test]
 // fn _temp() {
-//     emitter(std::path::Path::new("tests/inputs/run/arithmetic_add.hi"));
+//     emitter(std::path::Path::new("tests/inputs/codegen/arithmetic/add/variables.hi"));
 //     panic!();
 // }

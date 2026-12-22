@@ -1,0 +1,3 @@
+let n = nil
+let i = 1
+n != i

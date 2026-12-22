@@ -1,0 +1,12 @@
+---
+source: src/vm/tests.rs
+expression: snapshot
+---
+SOURCE
+do {
+let b = 3
+10 * b
+}
+
+OK
+Int(30)

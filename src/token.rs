@@ -435,11 +435,11 @@ pub enum TokenKind {
     #[token("not")]
     Not,
 
-    #[regex(r"[a-zA-Z_][a-zA-Z_0-9]*")]
+    #[regex(r"[a-zA-Z_0-9]+", is_valid_ident, priority = 1)]
     Ident,
-    #[regex(r"0|([1-9][0-9]*(_?[0-9])*)", priority = 100)]
+    #[regex(r"[0-9]+(_?[0-9])*", is_valid_int, priority = 100)]
     Integer,
-    #[regex(r"(0|[1-9][0-9]*)(\.[0-9]+)?([Ee][+-]?[0-9]+)?", priority = 10)]
+    #[regex(r"[0-9]+(\.[0-9]+)?([Ee][+-]?[0-9]*)?", is_valid_float, priority = 10)]
     Float,
     #[regex(r#""([^"\\]|\\.)*""#)]
     String,
@@ -462,6 +462,26 @@ pub enum TokenKind {
 
     Error,
     Eof,
+}
+
+fn is_valid_ident(lexer: &logos::Lexer<TokenKind>) -> bool {
+    !lexer.slice().as_bytes().first().is_some_and(u8::is_ascii_digit)
+}
+
+fn is_valid_int(lexer: &logos::Lexer<TokenKind>) -> bool {
+    let slice = lexer.slice();
+    !(slice.len() > 1 && slice.starts_with('0'))
+}
+
+fn is_valid_float(lexer: &logos::Lexer<TokenKind>) -> bool {
+    let slice = lexer.slice().as_bytes();
+    if slice.first() == Some(&b'0') && slice.get(1).is_some_and(u8::is_ascii_digit) {
+        return false;
+    }
+    if slice.contains(&b'e') || slice.contains(&b'E') {
+        return slice.last().is_some_and(u8::is_ascii_digit);
+    }
+    true
 }
 
 impl TokenKind {

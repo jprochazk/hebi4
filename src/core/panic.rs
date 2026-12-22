@@ -13,44 +13,19 @@ pub fn assert(cond: bool) -> HebiResult<()> {
 }
 
 pub fn assert_eq(cx: &mut Context, lhs: Value, rhs: Value) -> HebiResult<()> {
-    macro_rules! test {
-        ($lhs:expr, $rhs:expr) => {{
-            if $lhs == $rhs {
-                Ok(())
-            } else {
-                Err(error(format!(
-                    "assertion failed: {a} != {b}",
-                    a = $lhs,
-                    b = $rhs,
-                )))
-            }
-        }};
-    }
+    let heap = cx.heap();
+    let Some(is_equal) = lhs.eq(heap, rhs) else {
+        return Err(error("maximum recursion depth exceeded"));
+    };
 
-    // TODO: dedup with vm
-    match (lhs, rhs) {
-        (Value::Nil, Value::Nil) => Ok(()),
-        (Value::Bool(lhs), Value::Bool(rhs)) => test!(lhs, rhs),
-
-        (Value::Int(lhs), Value::Int(rhs)) => test!(lhs, rhs),
-        (Value::Int(lhs), Value::Float(rhs)) => test!(lhs as f64, rhs),
-        (Value::Float(lhs), Value::Float(rhs)) => test!(lhs, rhs),
-        (Value::Float(lhs), Value::Int(rhs)) => test!(lhs, rhs as f64),
-
-        (Value::Object(lhs), Value::Object(rhs)) => {
-            if let Ok(lhs_str) = lhs.cast::<Str>()
-                && let Ok(rhs_str) = rhs.cast::<Str>()
-            {
-                test!(lhs_str.as_ref(cx).as_str(), rhs_str.as_ref(cx).as_str())
-            } else {
-                Err(error(format!(
-                    "assertion failed: cannot compare types ({}, {})",
-                    lhs.type_name(),
-                    rhs.type_name()
-                )))
-            }
-        }
-        _ => Err(error("assertion failed: type mismatch")),
+    if is_equal {
+        Ok(())
+    } else {
+        Err(error(format!(
+            "assertion failed: {:?} != {:?}",
+            lhs.as_ref(heap),
+            rhs.as_ref(heap),
+        )))
     }
 }
 

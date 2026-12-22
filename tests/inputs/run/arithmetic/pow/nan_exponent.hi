@@ -1,0 +1,2 @@
+let nan = parse_float("NaN")
+pow(2, nan)

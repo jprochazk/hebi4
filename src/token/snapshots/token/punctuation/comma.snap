@@ -1,0 +1,13 @@
+---
+source: src/token/tests.rs
+expression: snapshot
+---
+SOURCE
+//tokenize
+
+,
+
+TOKENS
+[
+    Comma(",", 12..13),
+]

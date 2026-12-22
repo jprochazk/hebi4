@@ -1,0 +1,5 @@
+//module
+fn a(f) { f() }
+fn b() { "ok" }
+
+a(b)

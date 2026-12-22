@@ -1,0 +1,14 @@
+---
+source: src/vm/tests.rs
+expression: snapshot
+---
+SOURCE
+//module
+let i = 0
+fn inc() { i += 1 }
+
+inc()
+i
+
+OK
+Int(1)

@@ -1,0 +1,4 @@
+let result = 0
+let a = 1.0
+let b = 1.0
+result = a + b

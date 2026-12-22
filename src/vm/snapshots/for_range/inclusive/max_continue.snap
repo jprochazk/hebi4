@@ -1,0 +1,22 @@
+---
+source: src/vm/tests.rs
+expression: snapshot
+---
+SOURCE
+do {
+let max = 9223372036854775807
+let values = []
+for i in (max - 1)..=max {
+  append(values, i)
+  if list_len(values) > 3 {
+    break
+  }
+  if i == max {
+    continue
+  }
+}
+values
+}
+
+OK
+[Int(9223372036854775806), Int(9223372036854775807)]

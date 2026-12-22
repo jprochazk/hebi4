@@ -1,0 +1,6 @@
+let limit = 3
+let count = 0
+for limit in 0..limit {
+  count += 1
+}
+count

@@ -1,0 +1,19 @@
+---
+source: src/parser/tests.rs
+expression: snapshot
+---
+SOURCE
+//parse
+
+3.14
+
+OK
+Root(
+    [
+        StmtExpr(
+            Float64(
+                3.14,
+            ),
+        ),
+    ],
+)

@@ -1,0 +1,83 @@
+---
+source: src/parser/tests.rs
+expression: snapshot
+---
+SOURCE
+//parse
+
+fn test(a, b, c) {
+  collect(a, b, c)
+}
+test(1, 2, 3)
+
+OK
+Root(
+    [
+        FuncDecl(
+            Ident(
+                "test",
+            ),
+            Block(
+                [
+                    StmtExpr(
+                        Call(
+                            GetVar(
+                                Ident(
+                                    "collect",
+                                ),
+                            ),
+                            [
+                                GetVar(
+                                    Ident(
+                                        "a",
+                                    ),
+                                ),
+                                GetVar(
+                                    Ident(
+                                        "b",
+                                    ),
+                                ),
+                                GetVar(
+                                    Ident(
+                                        "c",
+                                    ),
+                                ),
+                            ],
+                        ),
+                    ),
+                ],
+            ),
+            [
+                Ident(
+                    "a",
+                ),
+                Ident(
+                    "b",
+                ),
+                Ident(
+                    "c",
+                ),
+            ],
+        ),
+        StmtExpr(
+            Call(
+                GetVar(
+                    Ident(
+                        "test",
+                    ),
+                ),
+                [
+                    Int32(
+                        1,
+                    ),
+                    Int32(
+                        2,
+                    ),
+                    Int32(
+                        3,
+                    ),
+                ],
+            ),
+        ),
+    ],
+)

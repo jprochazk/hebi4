@@ -1,0 +1,5 @@
+//parse
+
+let tmp = arr[i]
+arr[i] = arr[min_idx]
+arr[min_idx] = tmp

@@ -1,0 +1,3 @@
+let items = []
+append(items, items)
+assert_eq(items, items)

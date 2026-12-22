@@ -1,0 +1,3 @@
+//module
+fn a(a, b, c) {}
+a(0, 1)

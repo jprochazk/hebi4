@@ -1,0 +1,105 @@
+---
+source: src/parser/tests.rs
+expression: snapshot
+---
+SOURCE
+//parse
+
+loop {
+  if i * i > n { break }
+  if n / i * i == n { break }
+  i += 1
+}
+
+OK
+Root(
+    [
+        Loop(
+            [
+                StmtExpr(
+                    IfSimple(
+                        Infix(
+                            Gt,
+                            Infix(
+                                Mul,
+                                GetVar(
+                                    Ident(
+                                        "i",
+                                    ),
+                                ),
+                                GetVar(
+                                    Ident(
+                                        "i",
+                                    ),
+                                ),
+                            ),
+                            GetVar(
+                                Ident(
+                                    "n",
+                                ),
+                            ),
+                        ),
+                        None,
+                        [
+                            StmtExpr(
+                                Break,
+                            ),
+                        ],
+                    ),
+                ),
+                StmtExpr(
+                    IfSimple(
+                        Infix(
+                            Eq,
+                            Infix(
+                                Mul,
+                                Infix(
+                                    Div,
+                                    GetVar(
+                                        Ident(
+                                            "n",
+                                        ),
+                                    ),
+                                    GetVar(
+                                        Ident(
+                                            "i",
+                                        ),
+                                    ),
+                                ),
+                                GetVar(
+                                    Ident(
+                                        "i",
+                                    ),
+                                ),
+                            ),
+                            GetVar(
+                                Ident(
+                                    "n",
+                                ),
+                            ),
+                        ),
+                        None,
+                        [
+                            StmtExpr(
+                                Break,
+                            ),
+                        ],
+                    ),
+                ),
+                StmtExpr(
+                    SetVar(
+                        Add,
+                        GetVar(
+                            Ident(
+                                "i",
+                            ),
+                        ),
+                        Int32(
+                            1,
+                        ),
+                    ),
+                ),
+            ],
+        ),
+    ],
+)

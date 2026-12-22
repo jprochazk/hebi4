@@ -1,0 +1,11 @@
+---
+source: src/vm/tests.rs
+expression: snapshot
+---
+SOURCE
+do {
+byte_at("Hello", -5)
+}
+
+OK
+Int(72)

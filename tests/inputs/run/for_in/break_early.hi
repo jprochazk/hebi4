@@ -1,0 +1,7 @@
+//module
+let sum = 0
+for v in [1, 2, 3] {
+  if v == 2 { break }
+  sum += v
+}
+sum

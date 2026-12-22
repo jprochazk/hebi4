@@ -1,0 +1,13 @@
+---
+source: src/token/tests.rs
+expression: snapshot
+---
+SOURCE
+//tokenize
+
+-=
+
+TOKENS
+[
+    MinusEq("-=", 12..14),
+]

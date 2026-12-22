@@ -1,0 +1,16 @@
+---
+source: src/codegen/tests.rs
+expression: snapshot
+---
+SOURCE
+do {
+loop { }
+}
+
+OK
+.fn @main
+  params 0
+  stack 1
+  .code
+  .L0:
+  0  jmp .L0

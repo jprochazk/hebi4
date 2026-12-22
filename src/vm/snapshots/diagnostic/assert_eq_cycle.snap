@@ -1,0 +1,33 @@
+---
+source: src/vm/tests.rs
+expression: snapshot
+---
+SOURCE
+do {
+let items = []
+append(items, items)
+assert_eq(items, items)
+}
+
+ERROR
+maximum recursion depth exceeded
+4 |  assert_eq(items, items)
+  |  ^^^^^^^^^^^^^^^^^^^^^^^
+
+
+DISASM:
+
+.fn @main
+  params 0
+  stack 5
+  .locals
+    items = r1
+  .code
+  0  llist r1, 0
+  1  mov r3, r1
+  2  mov r4, r1
+  3  call r2, append
+  4  mov r3, r1
+  5  mov r4, r1
+  6  call r2, assert_eq
+  7  retv r2

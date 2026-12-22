@@ -1,0 +1,19 @@
+---
+source: src/parser/tests.rs
+expression: snapshot
+---
+SOURCE
+//parse
+
+1
+
+OK
+Root(
+    [
+        StmtExpr(
+            Int32(
+                1,
+            ),
+        ),
+    ],
+)

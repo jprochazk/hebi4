@@ -1,0 +1,16 @@
+---
+source: src/codegen/tests.rs
+expression: snapshot
+---
+SOURCE
+do {
+fn g() {}
+let f = fn() {
+  g = 1
+}
+}
+
+ERROR
+cannot assign to immutable binding
+4 |    g = 1
+  |    ^^^^^

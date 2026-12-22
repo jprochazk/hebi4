@@ -1,0 +1,14 @@
+---
+source: src/vm/tests.rs
+expression: snapshot
+---
+SOURCE
+//module
+let result = []
+for v in [1, 2] {
+  append(result, v)
+}
+result
+
+OK
+[Int(1), Int(2)]

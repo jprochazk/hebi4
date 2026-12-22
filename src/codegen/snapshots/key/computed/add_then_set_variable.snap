@@ -1,0 +1,40 @@
+---
+source: src/codegen/tests.rs
+expression: snapshot
+---
+SOURCE
+do {
+let o = {a:0}
+fn k() { "a" }
+let v = 1
+o[k()] = o[k()] + v
+}
+
+OK
+.fn @main
+  params 0
+  stack 7
+  .locals
+    o = r1
+    k = r2
+    v = r3
+  .code
+   0  ltable r1, 1
+   1  lsmi r2, 0
+   2  skeyc r1, "a", r2
+   3  lclosure r2, l1   ; k, uv=0
+   4  lsmi r3, 1
+   5  call r4, r2, 0   ; dyn
+   6  call r6, r2, 0   ; dyn
+   7  lidx r5, r1, r6
+   8  add r5, r5, r3
+   9  sidx r1, r4, r5
+  10  lnil r0
+  11  ret
+
+.fn k
+  params 0
+  stack 1
+  .code
+  0  lstr r0, "a"
+  1  ret

@@ -1,0 +1,49 @@
+---
+source: src/parser/tests.rs
+expression: snapshot
+---
+SOURCE
+//parse
+
+1 + 2 * 3 - 4 / 2 % 3
+
+OK
+Root(
+    [
+        StmtExpr(
+            Infix(
+                Sub,
+                Infix(
+                    Add,
+                    Int32(
+                        1,
+                    ),
+                    Infix(
+                        Mul,
+                        Int32(
+                            2,
+                        ),
+                        Int32(
+                            3,
+                        ),
+                    ),
+                ),
+                Infix(
+                    Rem,
+                    Infix(
+                        Div,
+                        Int32(
+                            4,
+                        ),
+                        Int32(
+                            2,
+                        ),
+                    ),
+                    Int32(
+                        3,
+                    ),
+                ),
+            ),
+        ),
+    ],
+)

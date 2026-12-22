@@ -1,0 +1,11 @@
+---
+source: src/vm/tests.rs
+expression: snapshot
+---
+SOURCE
+do {
+split(",foo,bar,", ",")
+}
+
+OK
+["", "foo", "bar", ""]

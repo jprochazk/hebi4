@@ -1,0 +1,11 @@
+---
+source: src/vm/tests.rs
+expression: snapshot
+---
+SOURCE
+do {
+if false { 1 / 0 } else { 42 }
+}
+
+OK
+Int(42)

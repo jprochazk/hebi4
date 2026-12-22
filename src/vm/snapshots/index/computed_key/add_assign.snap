@@ -1,0 +1,19 @@
+---
+source: src/vm/tests.rs
+expression: snapshot
+---
+SOURCE
+do {
+let state = {count: 0}
+fn key() {
+  state.count += 1
+  "a"
+}
+let obj = {a: 1}
+obj[key()] += 2
+let result = [obj["a"], state.count]
+result
+}
+
+OK
+[Int(3), Int(1)]

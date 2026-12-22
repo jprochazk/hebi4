@@ -1,0 +1,13 @@
+---
+source: src/parser/tests.rs
+expression: snapshot
+---
+SOURCE
+//parse
+
+if false { 1 } else { 2 } else if true { 3 }
+
+ERROR
+duplicate `else` branch
+3 |  if false { 1 } else { 2 } else if true { 3 }
+  |                            ^^^^

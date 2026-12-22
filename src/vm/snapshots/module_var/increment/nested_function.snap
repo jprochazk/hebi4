@@ -1,0 +1,17 @@
+---
+source: src/vm/tests.rs
+expression: snapshot
+---
+SOURCE
+//module
+let i = 0
+fn outer() {
+  fn inner() { i += 1 }
+  inner
+}
+
+outer()()
+i
+
+OK
+Int(1)

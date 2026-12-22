@@ -1,0 +1,12 @@
+---
+source: src/vm/tests.rs
+expression: snapshot
+---
+SOURCE
+do {
+let min = -9223372036854775807 - 1
+min - 1
+}
+
+OK
+Int(9223372036854775807)

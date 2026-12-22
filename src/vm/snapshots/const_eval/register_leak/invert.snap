@@ -1,0 +1,12 @@
+---
+source: src/vm/tests.rs
+expression: snapshot
+---
+SOURCE
+do {
+let x = 10
+x + (-5)
+}
+
+OK
+Int(5)

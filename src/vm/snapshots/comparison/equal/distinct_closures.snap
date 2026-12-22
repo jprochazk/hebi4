@@ -1,0 +1,18 @@
+---
+source: src/vm/tests.rs
+expression: snapshot
+---
+SOURCE
+do {
+fn make() {
+  let inner = fn() {}
+  inner
+}
+let first = make()
+let second = make()
+let results = [first == first, first == second, first != second]
+results
+}
+
+OK
+[Bool(true), Bool(false), Bool(true)]

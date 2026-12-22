@@ -1,0 +1,5 @@
+let result = 36
+let operand = 3
+result /= 10 / operand
+result /= operand
+result

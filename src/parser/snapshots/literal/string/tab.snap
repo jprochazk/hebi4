@@ -1,0 +1,19 @@
+---
+source: src/parser/tests.rs
+expression: snapshot
+---
+SOURCE
+//parse
+
+"\t"
+
+OK
+Root(
+    [
+        StmtExpr(
+            Str(
+                "\t",
+            ),
+        ),
+    ],
+)

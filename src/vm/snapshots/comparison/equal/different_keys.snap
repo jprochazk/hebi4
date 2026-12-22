@@ -1,0 +1,11 @@
+---
+source: src/vm/tests.rs
+expression: snapshot
+---
+SOURCE
+do {
+{a: 1} == {b: 1}
+}
+
+OK
+Bool(false)

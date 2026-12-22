@@ -1,5 +1,0 @@
-//module
-
-fn f() { i }
-let i = 0
-f()

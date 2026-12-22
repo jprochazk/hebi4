@@ -1,0 +1,2 @@
+//module
+map([1, 2], to_str)

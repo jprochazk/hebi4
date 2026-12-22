@@ -1,0 +1,6 @@
+let a = [10, 20]
+let sum = 0
+for i in 0..list_len(a) {
+  sum += a[i]
+}
+sum

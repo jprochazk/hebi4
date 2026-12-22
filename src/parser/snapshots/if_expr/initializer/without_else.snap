@@ -1,0 +1,13 @@
+---
+source: src/parser/tests.rs
+expression: snapshot
+---
+SOURCE
+//parse
+
+let x = if true { 0 }
+
+ERROR
+expected `else`
+3 |  let x = if true { 0 }
+  |                       ^

@@ -1,0 +1,13 @@
+---
+source: src/vm/tests.rs
+expression: snapshot
+---
+SOURCE
+do {
+let a = 7
+let b = 9
+a and b
+}
+
+OK
+Int(9)

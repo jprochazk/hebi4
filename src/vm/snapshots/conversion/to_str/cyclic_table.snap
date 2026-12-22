@@ -1,0 +1,13 @@
+---
+source: src/vm/tests.rs
+expression: snapshot
+---
+SOURCE
+do {
+let t = {}
+t.x = t
+to_str(t)
+}
+
+OK
+"{\"x\": {...}}"

@@ -1,0 +1,27 @@
+---
+source: src/parser/tests.rs
+expression: snapshot
+---
+SOURCE
+//parse
+
+--x
+
+OK
+Root(
+    [
+        StmtExpr(
+            Prefix(
+                Minus,
+                Prefix(
+                    Minus,
+                    GetVar(
+                        Ident(
+                            "x",
+                        ),
+                    ),
+                ),
+            ),
+        ),
+    ],
+)

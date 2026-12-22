@@ -1,0 +1,12 @@
+---
+source: src/vm/tests.rs
+expression: snapshot
+---
+SOURCE
+do {
+let v = [1, 2]
+v[1]
+}
+
+OK
+Int(2)

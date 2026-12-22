@@ -1,0 +1,3 @@
+let s = "x"
+let n = nil
+s != n

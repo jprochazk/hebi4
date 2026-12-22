@@ -1,0 +1,11 @@
+---
+source: src/vm/tests.rs
+expression: snapshot
+---
+SOURCE
+do {
+-9223372036854775807 - 2
+}
+
+OK
+Int(9223372036854775807)

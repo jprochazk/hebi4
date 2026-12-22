@@ -1,0 +1,37 @@
+---
+source: src/parser/tests.rs
+expression: snapshot
+---
+SOURCE
+//parse
+
+x.a[0] = 0
+
+OK
+Root(
+    [
+        StmtExpr(
+            SetIndex(
+                None,
+                GetIndex(
+                    GetField(
+                        GetVar(
+                            Ident(
+                                "x",
+                            ),
+                        ),
+                        Ident(
+                            "a",
+                        ),
+                    ),
+                    Int32(
+                        0,
+                    ),
+                ),
+                Int32(
+                    0,
+                ),
+            ),
+        ),
+    ],
+)

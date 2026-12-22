@@ -1,0 +1,14 @@
+---
+source: src/vm/tests.rs
+expression: snapshot
+---
+SOURCE
+//module
+let sum = 0
+for v in list_iter([10, 20]) {
+  sum += v
+}
+sum
+
+OK
+Int(30)

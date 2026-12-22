@@ -81,10 +81,19 @@ where
         }
     }
 
-    let unicode_seq: String = chars
-        .take_while(|(_, c)| *c != '}')
-        .map(|(_, c)| c)
-        .collect();
+    let mut unicode_seq = String::new();
+    let mut terminated = false;
+    for (_, ch) in chars.by_ref() {
+        if ch == '}' {
+            terminated = true;
+            break;
+        }
+        unicode_seq.push(ch);
+    }
+
+    if !terminated {
+        return None;
+    }
 
     u32::from_str_radix(&unicode_seq, 16)
         .ok()

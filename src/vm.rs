@@ -546,6 +546,9 @@ pub enum VmError {
 
 impl Error {
     fn annotate(self, vm: &VmState) -> Self {
+        if !self.span().is_empty() {
+            return self;
+        }
         let span = vm.get_span_for_saved_ip().unwrap_or_default();
         self.with_span(span)
     }
@@ -1140,7 +1143,12 @@ op_fn!(forloop(vm, ip, args: Forloop, sp, lp) {
     let current = unsafe { sp.get(args.dst()) };
 
     let next = match current {
-        ValueRaw::Int(v) => ValueRaw::Int(v.wrapping_add(1)),
+        ValueRaw::Int(v) => {
+            let Some(next) = v.checked_add(1) else {
+                dispatch_next!(vm, ip, sp, lp);
+            };
+            ValueRaw::Int(next)
+        }
         ValueRaw::Float(v) => ValueRaw::Float(v + 1.0),
         _ => {
             vm_exit!(vm, ip, ArithTypeError);
@@ -1274,79 +1282,7 @@ op_fn!(isnef(vm, ip, args: Isnef, sp, lp) {
     dispatch_branch!(vm, ip, sp, lp, cond)
 });
 
-pub(crate) const MAX_TRAVERSAL_DEPTH: usize = 64;
-
-#[inline]
-pub(crate) fn values_eq(heap: &Heap, lhs: ValueRaw, rhs: ValueRaw) -> Option<bool> {
-    values_eq_depth(heap, lhs, rhs, 0)
-}
-
-#[inline]
-fn values_eq_depth(heap: &Heap, lhs: ValueRaw, rhs: ValueRaw, depth: usize) -> Option<bool> {
-    use ValueRaw::*;
-    match (lhs, rhs) {
-        (Nil, Nil) => Some(true),
-        (Bool(lhs), Bool(rhs)) => Some(lhs == rhs),
-        (Int(lhs), Int(rhs)) => Some(lhs == rhs),
-        (Float(lhs), Float(rhs)) => Some(lhs == rhs),
-        (Float(lhs), Int(rhs)) => Some(lhs == (rhs as f64)),
-        (Int(lhs), Float(rhs)) => Some((lhs as f64) == rhs),
-        (Str(lhs), Str(rhs)) => Some(heap.get(lhs).as_str() == heap.get(rhs).as_str()),
-        (List(lhs), List(rhs)) => values_eq_list(heap, lhs, rhs, depth),
-        (Table(lhs), Table(rhs)) => values_eq_table(heap, lhs, rhs, depth),
-        _ => Some(false),
-    }
-}
-
-#[cold]
-fn values_eq_list(heap: &Heap, lhs_id: Id<List>, rhs_id: Id<List>, depth: usize) -> Option<bool> {
-    if depth >= MAX_TRAVERSAL_DEPTH {
-        return None;
-    }
-
-    let lhs_items = &heap.get(lhs_id).items;
-    let rhs_items = &heap.get(rhs_id).items;
-    if lhs_items.len() != rhs_items.len() {
-        return Some(false);
-    }
-
-    for (&lhs_item, &rhs_item) in lhs_items.iter().zip(rhs_items.iter()) {
-        if !values_eq_depth(heap, lhs_item, rhs_item, depth + 1)? {
-            return Some(false);
-        }
-    }
-
-    Some(true)
-}
-
-#[cold]
-fn values_eq_table(
-    heap: &Heap,
-    lhs_id: Id<Table>,
-    rhs_id: Id<Table>,
-    depth: usize,
-) -> Option<bool> {
-    if depth >= MAX_TRAVERSAL_DEPTH {
-        return None;
-    }
-
-    let lhs_table = heap.get(lhs_id);
-    let rhs_table = heap.get(rhs_id);
-    if lhs_table.len() != rhs_table.len() {
-        return Some(false);
-    }
-
-    for &(key_id, lhs_val) in &lhs_table.kv {
-        let Some(rhs_val) = rhs_table.get_raw(heap, key_id) else {
-            return Some(false);
-        };
-        if !values_eq_depth(heap, lhs_val, rhs_val, depth + 1)? {
-            return Some(false);
-        }
-    }
-
-    Some(true)
-}
+use value::values_eq;
 
 #[cold]
 fn recursion_limit_error(ip: Ip, vm: &mut VmState) -> Control {
@@ -2265,17 +2201,12 @@ impl Hebi {
     ///
     /// Note that modules must go through [`Self::load`] first.
     pub fn run(&mut self, module: &Root<ModuleProto>) -> Result<ValueRoot> {
-        assert_eq!(
-            module.heap_id(),
-            self.inner.heap.id(),
-            "ModuleProto root belongs to a different Hebi VM"
-        );
-
         let vm = &mut *self.inner;
+        let module_id = module.id(&vm.heap);
         let entrypoint = vm.entrypoint;
         vm.push_frame(CallFrame::host(entrypoint, 0, 0));
 
-        let main = vm.heap.get(module.id()).main();
+        let main = vm.heap.get(module_id).main();
         let value = unsafe {
             let (_sp, ip, lp) = prepare_call(main, Reg::new_unchecked(0), vm, 0);
             dispatch_loop(vm, ip, lp, 0)

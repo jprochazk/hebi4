@@ -1,8 +1,0 @@
-import {reset, inc, dec, get} from "test2"
-
-reset()
-print(get())
-inc(1)
-print(get())
-dec(1)
-print(get())

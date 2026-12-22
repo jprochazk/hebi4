@@ -1,0 +1,2 @@
+let v = "a"
+if v == "a" { "ok" } else { "err" }

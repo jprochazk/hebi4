@@ -1,0 +1,13 @@
+---
+source: src/vm/tests.rs
+expression: snapshot
+---
+SOURCE
+do {
+return
+let unused = 0
+panic()
+}
+
+OK
+Nil

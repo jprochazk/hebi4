@@ -1,0 +1,13 @@
+---
+source: src/token/tests.rs
+expression: snapshot
+---
+SOURCE
+//tokenize,parse
+
+0a
+
+TOKENS
+[
+    Error("0a", 18..20),
+]

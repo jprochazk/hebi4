@@ -1,0 +1,1 @@
+trim("\n\n\r\tasdf\t\n")

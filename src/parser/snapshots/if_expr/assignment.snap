@@ -1,0 +1,85 @@
+---
+source: src/parser/tests.rs
+expression: snapshot
+---
+SOURCE
+//parse
+
+if v < target {
+  low = mid + 1
+} else {
+  high = mid - 1
+}
+
+OK
+Root(
+    [
+        StmtExpr(
+            IfSimple(
+                Infix(
+                    Lt,
+                    GetVar(
+                        Ident(
+                            "v",
+                        ),
+                    ),
+                    GetVar(
+                        Ident(
+                            "target",
+                        ),
+                    ),
+                ),
+                Some(
+                    Block(
+                        [
+                            StmtExpr(
+                                SetVar(
+                                    None,
+                                    GetVar(
+                                        Ident(
+                                            "high",
+                                        ),
+                                    ),
+                                    Infix(
+                                        Sub,
+                                        GetVar(
+                                            Ident(
+                                                "mid",
+                                            ),
+                                        ),
+                                        Int32(
+                                            1,
+                                        ),
+                                    ),
+                                ),
+                            ),
+                        ],
+                    ),
+                ),
+                [
+                    StmtExpr(
+                        SetVar(
+                            None,
+                            GetVar(
+                                Ident(
+                                    "low",
+                                ),
+                            ),
+                            Infix(
+                                Add,
+                                GetVar(
+                                    Ident(
+                                        "mid",
+                                    ),
+                                ),
+                                Int32(
+                                    1,
+                                ),
+                            ),
+                        ),
+                    ),
+                ],
+            ),
+        ),
+    ],
+)

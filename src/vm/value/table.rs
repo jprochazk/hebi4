@@ -141,7 +141,10 @@ impl Table {
 impl Local<'_, Table> {
     #[inline]
     pub fn insert(self, heap: &mut Heap, key: Local<'_, Str>, value: Value<'_>) {
-        Table::insert_raw(heap, self.id(), key.id(), value.raw());
+        let table_id = self.id(heap);
+        let key_id = key.id(heap);
+        let raw = value.raw(heap);
+        Table::insert_raw(heap, table_id, key_id, raw);
     }
 
     #[inline]

@@ -1,0 +1,15 @@
+---
+source: src/vm/tests.rs
+expression: snapshot
+---
+SOURCE
+//module
+let iter = list_iter([1, nil, 3, nil, 5])
+iter()
+iter()
+iter()
+iter()
+iter()
+
+OK
+Int(5)

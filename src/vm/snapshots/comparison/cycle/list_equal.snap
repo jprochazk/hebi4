@@ -1,0 +1,13 @@
+---
+source: src/vm/tests.rs
+expression: snapshot
+---
+SOURCE
+do {
+let list_cycle = []
+append(list_cycle, list_cycle)
+try(fn() { list_cycle == list_cycle })
+}
+
+OK
+"error (67..91): maximum recursion depth exceeded"

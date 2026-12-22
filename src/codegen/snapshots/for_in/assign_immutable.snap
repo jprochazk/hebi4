@@ -1,0 +1,15 @@
+---
+source: src/codegen/tests.rs
+expression: snapshot
+---
+SOURCE
+do {
+for v in [1] {
+  v = 10
+}
+}
+
+ERROR
+cannot assign to immutable binding
+3 |    v = 10
+  |    ^^^^^^

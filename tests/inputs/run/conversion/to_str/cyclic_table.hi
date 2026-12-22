@@ -1,0 +1,3 @@
+let t = {}
+t.x = t
+to_str(t)

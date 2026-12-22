@@ -1,0 +1,25 @@
+---
+source: src/vm/tests.rs
+expression: snapshot
+---
+SOURCE
+do {
+to_digit(50, 2)
+}
+
+ERROR
+invalid digit for radix
+2 |  to_digit(50, 2)
+  |  ^^^^^^^^^^^^^^^
+
+
+DISASM:
+
+.fn @main
+  params 0
+  stack 3
+  .code
+  0  lsmi r1, 50
+  1  lsmi r2, 2
+  2  call r0, to_digit
+  3  ret

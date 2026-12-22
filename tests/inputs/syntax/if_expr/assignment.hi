@@ -1,0 +1,7 @@
+//parse
+
+if v < target {
+  low = mid + 1
+} else {
+  high = mid - 1
+}

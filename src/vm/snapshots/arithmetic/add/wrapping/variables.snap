@@ -1,0 +1,13 @@
+---
+source: src/vm/tests.rs
+expression: snapshot
+---
+SOURCE
+do {
+let max = 9223372036854775807
+let one = 1
+max + one
+}
+
+OK
+Int(-9223372036854775808)

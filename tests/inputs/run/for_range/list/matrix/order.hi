@@ -1,0 +1,9 @@
+let matrix = [[1, 2], [3, 4], [5, 6]]
+let result = []
+for i in 0..list_len(matrix) {
+  let row = matrix[i]
+  for j in 0..list_len(row) {
+    append(result, row[j])
+  }
+}
+result

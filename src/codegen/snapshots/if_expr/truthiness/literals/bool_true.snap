@@ -1,0 +1,23 @@
+---
+source: src/codegen/tests.rs
+expression: snapshot
+---
+SOURCE
+do {
+if true { return 5 }
+nil
+}
+
+OK
+.fn @main
+  params 0
+  stack 2
+  .code
+  0  ltrue r1
+  1  istrue r1
+  2  jmp .L0
+  3  lsmi r0, 5
+  4  ret
+  .L0:
+  5  lnil r0
+  6  ret

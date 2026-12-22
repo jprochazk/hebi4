@@ -1,0 +1,13 @@
+---
+source: src/vm/tests.rs
+expression: snapshot
+---
+SOURCE
+do {
+let l = []
+append(l, l)
+to_str(l)
+}
+
+OK
+"[[...]]"

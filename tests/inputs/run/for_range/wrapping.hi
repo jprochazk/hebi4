@@ -1,0 +1,9 @@
+let max = 9223372036854775807
+let loop_vals = []
+for i in (max - 1)..=max {
+  append(loop_vals, i)
+  if i < 0 {
+    break
+  }
+}
+loop_vals

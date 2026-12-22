@@ -1,0 +1,18 @@
+---
+source: src/codegen/tests.rs
+expression: snapshot
+---
+SOURCE
+do {
+print(type_name(print))
+}
+
+OK
+.fn @main
+  params 0
+  stack 3
+  .code
+  0  lhost r2, h0   ; h0=print
+  1  call r1, type_name
+  2  call r0, print
+  3  ret

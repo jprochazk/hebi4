@@ -1,0 +1,17 @@
+---
+source: src/codegen/tests.rs
+expression: snapshot
+---
+SOURCE
+do {
+for i in 0..1 {
+  let f = fn() {
+    i = 9
+  }
+}
+}
+
+ERROR
+cannot assign to immutable binding
+4 |      i = 9
+  |      ^^^^^

@@ -1,0 +1,29 @@
+---
+source: src/vm/tests.rs
+expression: snapshot
+---
+SOURCE
+do {
+assert_eq([1], [2])
+}
+
+ERROR
+assertion failed: [Int(1)] != [Int(2)]
+2 |  assert_eq([1], [2])
+  |  ^^^^^^^^^^^^^^^^^^^
+
+
+DISASM:
+
+.fn @main
+  params 0
+  stack 4
+  .code
+  0  llist r1, 1
+  1  lsmi r2, 1
+  2  sidxn r1, 0, r2
+  3  llist r2, 1
+  4  lsmi r3, 2
+  5  sidxn r2, 0, r3
+  6  call r0, assert_eq
+  7  ret

@@ -1,0 +1,2 @@
+let i = 1
+if i == true { "err" } else { "ok" }

@@ -1,0 +1,16 @@
+---
+source: src/vm/tests.rs
+expression: snapshot
+---
+SOURCE
+do {
+let a = 1
+let b = 2
+let result = 0
+if not ((a < b) or (a > b)) { result += 1 } else { result += 10 }
+if not ((a > b) or (b < a)) { result += 2 } else { result += 20 }
+result
+}
+
+OK
+Int(12)

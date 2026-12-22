@@ -1,0 +1,5 @@
+//parse
+
+fn test(a, b, c) {
+  1 + 1
+}

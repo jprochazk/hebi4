@@ -1,0 +1,13 @@
+---
+source: src/token/tests.rs
+expression: snapshot
+---
+SOURCE
+//tokenize
+
+continue
+
+TOKENS
+[
+    Continue("continue", 12..20),
+]

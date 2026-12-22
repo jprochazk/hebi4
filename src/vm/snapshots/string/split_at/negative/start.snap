@@ -1,0 +1,11 @@
+---
+source: src/vm/tests.rs
+expression: snapshot
+---
+SOURCE
+do {
+split_at("abcd", -4)
+}
+
+OK
+["", "abcd"]

@@ -1,0 +1,61 @@
+---
+source: src/parser/tests.rs
+expression: snapshot
+---
+SOURCE
+//parse
+
+let multi_one_else =
+  if true { 0 }
+  else if true { 1 }
+  else { 2 }
+
+OK
+Root(
+    [
+        Var(
+            Ident(
+                "multi_one_else",
+            ),
+            IfMulti(
+                Some(
+                    Block(
+                        [
+                            StmtExpr(
+                                Int32(
+                                    2,
+                                ),
+                            ),
+                        ],
+                    ),
+                ),
+                [
+                    Branch(
+                        Bool(
+                            true,
+                        ),
+                        [
+                            StmtExpr(
+                                Int32(
+                                    0,
+                                ),
+                            ),
+                        ],
+                    ),
+                    Branch(
+                        Bool(
+                            true,
+                        ),
+                        [
+                            StmtExpr(
+                                Int32(
+                                    1,
+                                ),
+                            ),
+                        ],
+                    ),
+                ],
+            ),
+        ),
+    ],
+)

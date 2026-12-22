@@ -1,0 +1,2 @@
+let z = nil
+if z { return 3 }

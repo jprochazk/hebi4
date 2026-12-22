@@ -1,0 +1,11 @@
+---
+source: src/vm/tests.rs
+expression: snapshot
+---
+SOURCE
+do {
+to_int(3.14)
+}
+
+OK
+Int(3)

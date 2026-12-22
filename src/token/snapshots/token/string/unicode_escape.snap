@@ -1,0 +1,13 @@
+---
+source: src/token/tests.rs
+expression: snapshot
+---
+SOURCE
+//tokenize
+
+"\u{0000}"
+
+TOKENS
+[
+    String("\"\\u{0000}\"", 12..22),
+]

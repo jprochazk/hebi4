@@ -1,0 +1,11 @@
+---
+source: src/vm/tests.rs
+expression: snapshot
+---
+SOURCE
+do {
+to_digit(97, 36)
+}
+
+OK
+Int(10)

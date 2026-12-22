@@ -1,0 +1,1 @@
+lines("foo\r\nbar\n\nbaz\r")

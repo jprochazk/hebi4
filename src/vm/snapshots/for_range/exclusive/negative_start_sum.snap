@@ -1,0 +1,15 @@
+---
+source: src/vm/tests.rs
+expression: snapshot
+---
+SOURCE
+do {
+let sum = 0
+for i in -2..2 {
+  sum += i
+}
+sum
+}
+
+OK
+Int(-2)

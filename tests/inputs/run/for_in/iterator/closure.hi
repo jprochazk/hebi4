@@ -1,0 +1,14 @@
+//module
+fn make_counter(max) {
+  let count = 0
+  return (fn() {
+    if count >= max { return nil }
+    count += 1
+    count
+  })
+}
+let sum = 0
+for v in make_counter(2) {
+  sum += v
+}
+sum

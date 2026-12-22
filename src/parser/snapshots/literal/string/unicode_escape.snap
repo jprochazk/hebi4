@@ -1,0 +1,19 @@
+---
+source: src/parser/tests.rs
+expression: snapshot
+---
+SOURCE
+//parse
+
+"\u{1F602}"
+
+OK
+Root(
+    [
+        StmtExpr(
+            Str(
+                "😂",
+            ),
+        ),
+    ],
+)

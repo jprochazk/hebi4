@@ -1,3 +1,0 @@
-let l = []
-append(l, l)
-type_name(to_str(l))

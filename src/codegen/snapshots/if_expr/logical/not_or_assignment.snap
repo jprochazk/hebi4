@@ -1,0 +1,37 @@
+---
+source: src/codegen/tests.rs
+expression: snapshot
+---
+SOURCE
+do {
+let a = 1
+let b = 2
+let result = 0
+
+if not ((a < b) or (a < b)) {} else { result += 1 }
+result
+}
+
+OK
+.fn @main
+  params 0
+  stack 5
+  .locals
+    a = r1
+    b = r2
+    result = r3
+  .code
+   0  lsmi r1, 1
+   1  lsmi r2, 2
+   2  lsmi r3, 0
+   3  isltv r4, r1, r2
+   4  isfalse r4
+   5  jmp .L0
+   6  isltv r4, r1, r2
+   7  isfalse r4
+   8  jmp .L0
+   9  jmp .L1
+  .L0:
+  10  add r3, r3, 1
+  .L1:
+  11  retv r3

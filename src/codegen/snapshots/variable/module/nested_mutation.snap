@@ -1,0 +1,49 @@
+---
+source: src/codegen/tests.rs
+expression: snapshot
+---
+SOURCE
+//module
+
+let i = 0
+fn outer() {
+  fn inner() {
+    i += 1
+  }
+
+  inner
+}
+
+outer()()
+i
+
+OK
+.fn @main
+  params 0
+  stack 2
+  .code
+  0  lsmi r1, 0
+  1  smvar m0, r1
+  2  call r1, fn1   ; fn1=outer
+  3  call r1, r1, 0   ; dyn
+  4  lmvar r0, m0
+  5  ret
+
+.fn outer
+  params 0
+  stack 2
+  .locals
+    inner = r1
+  .code
+  0  lclosure r1, l0   ; inner, uv=0
+  1  retv r1
+
+.fn inner
+  params 0
+  stack 2
+  .code
+  0  lmvar r1, m0
+  1  add r1, r1, 1
+  2  smvar m0, r1
+  3  lnil r0
+  4  ret

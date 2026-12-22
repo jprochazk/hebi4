@@ -1,0 +1,24 @@
+---
+source: src/vm/tests.rs
+expression: snapshot
+---
+SOURCE
+do {
+to_int(nil)
+}
+
+ERROR
+cannot convert value to int
+2 |  to_int(nil)
+  |  ^^^^^^^^^^^
+
+
+DISASM:
+
+.fn @main
+  params 0
+  stack 2
+  .code
+  0  lnil r1
+  1  call r0, to_int
+  2  ret

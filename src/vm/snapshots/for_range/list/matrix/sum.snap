@@ -1,0 +1,19 @@
+---
+source: src/vm/tests.rs
+expression: snapshot
+---
+SOURCE
+do {
+let matrix = [[1, 2], [3, 4], [5, 6]]
+let sum = 0
+for i in 0..list_len(matrix) {
+  let row = matrix[i]
+  for j in 0..list_len(row) {
+    sum += row[j]
+  }
+}
+sum
+}
+
+OK
+Int(21)

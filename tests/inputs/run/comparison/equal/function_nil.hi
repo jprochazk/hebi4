@@ -1,0 +1,2 @@
+fn noop() {}
+noop == nil

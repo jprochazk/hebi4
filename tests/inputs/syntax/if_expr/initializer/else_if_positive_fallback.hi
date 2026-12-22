@@ -1,0 +1,6 @@
+//parse
+
+let multi_one_else =
+  if true { 0 }
+  else if true { 1 }
+  else { 2 }

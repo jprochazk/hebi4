@@ -7,7 +7,7 @@ use std::{
 use super::parse;
 use crate::{panic_message, token::tokenize};
 
-#[glob_test::glob("../../tests/inputs/syntax/*.hi")]
+#[glob_test::glob("../../tests/inputs/syntax/**/*.hi")]
 fn parser(path: &Path) {
     let input = read_to_string(path).unwrap();
     let input = input.trim();
@@ -30,7 +30,7 @@ fn parser(path: &Path) {
 
     #[cfg(not(miri))]
     if emit_snapshot {
-        insta::assert_snapshot!(snapshot);
+        crate::snapshot_settings(path).bind(|| insta::assert_snapshot!(snapshot));
         let _ = failure;
     }
 

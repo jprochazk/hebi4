@@ -1,0 +1,44 @@
+---
+source: src/vm/tests.rs
+expression: snapshot
+---
+SOURCE
+//module
+let list = [1, 2]
+for v in list {
+  append(list, 3)
+}
+
+ERROR
+list size changed during iteration
+3 |  for v in list {
+  |           ^^^^
+
+
+DISASM:
+
+.fn @main
+  params 0
+  stack 6
+  .locals
+    v = r2
+  .code
+   0  llist r1, 2
+   1  lsmi r2, 1
+   2  sidxn r1, 0, r2
+   3  lsmi r2, 2
+   4  sidxn r1, 1, r2
+   5  smvar m0, r1
+   6  lmvar r1, m0
+   7  iter r1, r1
+  .L0:
+   8  call r2, r1, 0   ; dyn
+   9  isnotnil r2
+  10  jmp .L1
+  11  lmvar r4, m0
+  12  lsmi r5, 3
+  13  call r3, append
+  14  jmp .L0
+  .L1:
+  15  lnil r0
+  16  ret

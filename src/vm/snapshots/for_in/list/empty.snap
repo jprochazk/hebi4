@@ -1,0 +1,14 @@
+---
+source: src/vm/tests.rs
+expression: snapshot
+---
+SOURCE
+//module
+let count = 0
+for v in [] {
+  count += 1
+}
+count
+
+OK
+Int(0)

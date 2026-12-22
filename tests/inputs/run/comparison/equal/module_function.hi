@@ -1,0 +1,5 @@
+//module
+fn noop() {}
+let alias = noop
+let results = [noop == noop, noop == alias, noop != noop]
+results

@@ -24,37 +24,23 @@ Run tests:
 cargo test
 ```
 
-Update snapshot tests (requires [`cargo-insta`](https://crates.io/crates/cargo-insta)):
-```
-cargo review
-```
+Run `just review` to update snapshots with [`cargo-insta`](https://crates.io/crates/cargo-insta) and [`cargo-nextest`](https://nexte.st/).
 
-New tests can be created by adding a `.hi` file to [`tests/inputs`](./tests/inputs).
+Add a `.hi` file under [`tests/inputs`](./tests/inputs) in the suite that exercises the change:
 
-Files in `tests/inputs` are passed through the tokenize and parse stages.
+- `syntax/`: Start the file with `//tokenize`, `//parse`, or `//tokenize,parse` to select the snapshots.
+- `codegen/`: Check the disassembled bytecode or compiler diagnostic.
+- `run/`: Check the return value, output, or runtime diagnostic.
 
-They may begin with a comment (`//`) to control how it will be tested:
-- `//tokenize` will only go through the tokenizer ([`src/token.rs`](./src/token.rs))
-- `//parse` will only go through the parser ([`src/parser.rs`](./src/parser.rs))
-- By default, `codegen` and `run` tests have all optimizations enabled.
-  - Available optimizations are: `dce` (dead code elimination)
-  - `//` (empty comment) in _codegen_ and _run_ tests will disable all optimizations
-  - `//a,b,c` will enable optimizations `a`, `b`, `c`.
+Group cases by language feature. Use valid Rust identifiers for directory and file names because the harness generates a Rust test for each file.
+For example, `tests/inputs/run/for_in/list/empty.hi` maps to `src/vm/snapshots/for_in/list/empty.snap`.
 
-This can also be used to completely disable test files. Adding an empty comment to the top of
-the file will cause it to not be tested against _any_ stage.
+Keep each file focused on a single behavior. In runtime tests, return the value directly instead of printing it or calling `assert_eq`.
+If a compiler change also affects runtime behavior, add a separate case to each suite.
 
-Multiple different stages may be combined, e.g. `tokenize,parse` will run only through those
-two stages, but not through the bytecode emit.
-
-Files in `tests/inputs/codegen` are passed through codegen. These tests always fail if they
-fail to parse. The resulting bytecode is disassembled for the snapshot.
-
-Files in `tests/inputs/run` are passed through the runtime, end-to-end.
-
-Try to keep tests minimal and to the point as much as possible. Separate tests should be written
-for each stage where the behavior may have changed. If a change in codegen may result in different
-runtime behavior, it should have both a `codegen` test and a `run` test.
+The `codegen` and `run` suites wrap each file in a `do` block unless the first line contains `//module`.
+In `codegen`, a leading comment also selects optimizations. Use `//` to disable optimizations or `//dce` to enable dead code elimination.
+Without a leading comment, the compiler uses its default optimizations.
 
 To get syntax highlighting in tests, see [tree-sitter-hebi](https://github.com/jprochazk/tree-sitter-hebi).
 

@@ -1,0 +1,38 @@
+---
+source: src/vm/tests.rs
+expression: snapshot
+---
+SOURCE
+do {
+map([1], fn(value) {
+  panic()
+})
+}
+
+ERROR
+explicit panic
+3 |    panic()
+  |    ^^^^^^^
+
+
+DISASM:
+
+.fn @main
+  params 0
+  stack 3
+  .code
+  0  llist r1, 1
+  1  lsmi r2, 1
+  2  sidxn r1, 0, r2
+  3  lclosure r2, l1   ; closure{@24..37}, uv=0
+  4  call r0, map
+  5  ret
+
+.fn closure{@24..37}
+  params 1
+  stack 3
+  .locals
+    value = r1
+  .code
+  0  call r2, panic
+  1  retv r2

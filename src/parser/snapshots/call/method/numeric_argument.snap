@@ -1,0 +1,33 @@
+---
+source: src/parser/tests.rs
+expression: snapshot
+---
+SOURCE
+//parse
+
+res.status(200)
+
+OK
+Root(
+    [
+        StmtExpr(
+            Call(
+                GetField(
+                    GetVar(
+                        Ident(
+                            "res",
+                        ),
+                    ),
+                    Ident(
+                        "status",
+                    ),
+                ),
+                [
+                    Int32(
+                        200,
+                    ),
+                ],
+            ),
+        ),
+    ],
+)

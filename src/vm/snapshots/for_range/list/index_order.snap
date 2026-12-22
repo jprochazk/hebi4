@@ -1,0 +1,16 @@
+---
+source: src/vm/tests.rs
+expression: snapshot
+---
+SOURCE
+do {
+let a = [10, 20]
+let result = []
+for i in 0..list_len(a) {
+  append(result, a[i])
+}
+result
+}
+
+OK
+[Int(10), Int(20)]

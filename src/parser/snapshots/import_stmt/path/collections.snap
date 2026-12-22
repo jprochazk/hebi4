@@ -1,0 +1,22 @@
+---
+source: src/parser/tests.rs
+expression: snapshot
+---
+SOURCE
+//parse
+
+import collections from "std/collections"
+
+OK
+Root(
+    [
+        ImportBare(
+            Str(
+                "std/collections",
+            ),
+            Ident(
+                "collections",
+            ),
+        ),
+    ],
+)

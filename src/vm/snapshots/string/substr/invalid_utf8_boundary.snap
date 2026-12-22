@@ -1,0 +1,11 @@
+---
+source: src/vm/tests.rs
+expression: snapshot
+---
+SOURCE
+do {
+try(fn() { substr("é", 0, 1) })
+}
+
+OK
+"error (16..34): index is not a char boundary"

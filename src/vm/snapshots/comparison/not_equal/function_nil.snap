@@ -1,0 +1,12 @@
+---
+source: src/vm/tests.rs
+expression: snapshot
+---
+SOURCE
+do {
+fn noop() {}
+noop != nil
+}
+
+OK
+Bool(true)

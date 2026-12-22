@@ -1,0 +1,8 @@
+//module
+let result = []
+for outer in [[1, 2], [3, 4]] {
+  for inner in outer {
+    append(result, inner)
+  }
+}
+result

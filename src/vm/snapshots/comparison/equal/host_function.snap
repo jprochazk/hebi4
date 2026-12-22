@@ -1,0 +1,11 @@
+---
+source: src/vm/tests.rs
+expression: snapshot
+---
+SOURCE
+do {
+[print == print, print == list_len, print != list_len]
+}
+
+OK
+[Bool(true), Bool(false), Bool(true)]

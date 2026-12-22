@@ -1,0 +1,61 @@
+---
+source: src/parser/tests.rs
+expression: snapshot
+---
+SOURCE
+//parse
+
+if false {
+  0
+} else if true {
+  1
+} else {
+  2
+}
+
+OK
+Root(
+    [
+        StmtExpr(
+            IfMulti(
+                Some(
+                    Block(
+                        [
+                            StmtExpr(
+                                Int32(
+                                    2,
+                                ),
+                            ),
+                        ],
+                    ),
+                ),
+                [
+                    Branch(
+                        Bool(
+                            false,
+                        ),
+                        [
+                            StmtExpr(
+                                Int32(
+                                    0,
+                                ),
+                            ),
+                        ],
+                    ),
+                    Branch(
+                        Bool(
+                            true,
+                        ),
+                        [
+                            StmtExpr(
+                                Int32(
+                                    1,
+                                ),
+                            ),
+                        ],
+                    ),
+                ],
+            ),
+        ),
+    ],
+)

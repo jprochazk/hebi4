@@ -1,0 +1,11 @@
+---
+source: src/vm/tests.rs
+expression: snapshot
+---
+SOURCE
+do {
+type_name(pow(2, 3))
+}
+
+OK
+"Float"

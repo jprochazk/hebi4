@@ -1,0 +1,16 @@
+---
+source: src/vm/tests.rs
+expression: snapshot
+---
+SOURCE
+do {
+let limit = 3
+let count = 0
+for limit in 0..limit {
+  count += 1
+}
+count
+}
+
+OK
+Int(3)

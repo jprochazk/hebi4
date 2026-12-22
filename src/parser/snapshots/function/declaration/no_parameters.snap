@@ -1,0 +1,23 @@
+---
+source: src/parser/tests.rs
+expression: snapshot
+---
+SOURCE
+//parse
+
+fn test() {}
+
+OK
+Root(
+    [
+        FuncDecl(
+            Ident(
+                "test",
+            ),
+            Block(
+                [],
+            ),
+            [],
+        ),
+    ],
+)

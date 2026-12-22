@@ -1,0 +1,30 @@
+---
+source: src/codegen/tests.rs
+expression: snapshot
+---
+SOURCE
+do {
+let a = 0
+let b = 1
+
+if not (a != b) {}
+}
+
+OK
+.fn @main
+  params 0
+  stack 3
+  .locals
+    a = r1
+    b = r2
+  .code
+  0  lsmi r1, 0
+  1  lsmi r2, 1
+  2  iseq r1, r2
+  3  jmp .L0
+  4  lnil r0
+  5  jmp .L1
+  .L0:
+  6  lnil r0
+  .L1:
+  7  ret

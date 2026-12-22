@@ -1,0 +1,105 @@
+---
+source: src/parser/tests.rs
+expression: snapshot
+---
+SOURCE
+//parse
+
+fn fib_rec(n) {
+  if n < 2 { n } else { fib_rec(n-1) + fib_rec(n-2) }
+}
+
+OK
+Root(
+    [
+        FuncDecl(
+            Ident(
+                "fib_rec",
+            ),
+            Block(
+                [
+                    StmtExpr(
+                        IfSimple(
+                            Infix(
+                                Lt,
+                                GetVar(
+                                    Ident(
+                                        "n",
+                                    ),
+                                ),
+                                Int32(
+                                    2,
+                                ),
+                            ),
+                            Some(
+                                Block(
+                                    [
+                                        StmtExpr(
+                                            Infix(
+                                                Add,
+                                                Call(
+                                                    GetVar(
+                                                        Ident(
+                                                            "fib_rec",
+                                                        ),
+                                                    ),
+                                                    [
+                                                        Infix(
+                                                            Sub,
+                                                            GetVar(
+                                                                Ident(
+                                                                    "n",
+                                                                ),
+                                                            ),
+                                                            Int32(
+                                                                1,
+                                                            ),
+                                                        ),
+                                                    ],
+                                                ),
+                                                Call(
+                                                    GetVar(
+                                                        Ident(
+                                                            "fib_rec",
+                                                        ),
+                                                    ),
+                                                    [
+                                                        Infix(
+                                                            Sub,
+                                                            GetVar(
+                                                                Ident(
+                                                                    "n",
+                                                                ),
+                                                            ),
+                                                            Int32(
+                                                                2,
+                                                            ),
+                                                        ),
+                                                    ],
+                                                ),
+                                            ),
+                                        ),
+                                    ],
+                                ),
+                            ),
+                            [
+                                StmtExpr(
+                                    GetVar(
+                                        Ident(
+                                            "n",
+                                        ),
+                                    ),
+                                ),
+                            ],
+                        ),
+                    ),
+                ],
+            ),
+            [
+                Ident(
+                    "n",
+                ),
+            ],
+        ),
+    ],
+)

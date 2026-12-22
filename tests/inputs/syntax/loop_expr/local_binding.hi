@@ -1,0 +1,9 @@
+//parse
+
+loop {
+  if n == 0 { break }
+  let next = prev + curr
+  prev = curr
+  curr = next
+  n -= 1
+}

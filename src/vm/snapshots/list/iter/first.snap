@@ -1,0 +1,11 @@
+---
+source: src/vm/tests.rs
+expression: snapshot
+---
+SOURCE
+//module
+let iter = list_iter([1])
+iter()
+
+OK
+Int(1)

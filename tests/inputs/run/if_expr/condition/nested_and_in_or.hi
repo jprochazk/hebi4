@@ -1,0 +1,5 @@
+let r1 = if (false and true) or true { 1 } else { 0 }
+let r2 = if (true and false) or true { 1 } else { 0 }
+let r3 = if (false and true) or false { 1 } else { 0 }
+let r4 = if (true and true) or panic() { 1 } else { 0 }
+[r1, r2, r3, r4]

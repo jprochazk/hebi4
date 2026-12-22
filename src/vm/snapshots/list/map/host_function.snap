@@ -1,0 +1,10 @@
+---
+source: src/vm/tests.rs
+expression: snapshot
+---
+SOURCE
+//module
+map([1, 2], to_str)
+
+OK
+["1", "2"]

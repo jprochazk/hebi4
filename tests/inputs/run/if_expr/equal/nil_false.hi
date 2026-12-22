@@ -1,0 +1,2 @@
+let n = nil
+if n == false { "err" } else { "ok" }

@@ -1,0 +1,13 @@
+---
+source: src/token/tests.rs
+expression: snapshot
+---
+SOURCE
+//tokenize
+
+"asdf"
+
+TOKENS
+[
+    String("\"asdf\"", 12..18),
+]

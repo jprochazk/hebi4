@@ -216,7 +216,7 @@ fn parse_options(line: &str) -> Options {
     opts
 }
 
-#[glob_test::glob("../../tests/inputs/run/*.hi")]
+#[glob_test::glob("../../tests/inputs/run/**/*.hi")]
 fn run(path: &Path) {
     let input = read_to_string(path).unwrap();
     let input = input.trim();
@@ -280,7 +280,7 @@ fn run(path: &Path) {
     #[cfg(not(miri))]
     {
         let snapshot = snapshot1;
-        insta::assert_snapshot!(snapshot);
+        crate::snapshot_settings(path).bind(|| insta::assert_snapshot!(snapshot));
     }
 
     #[cfg(miri)]

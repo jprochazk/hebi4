@@ -321,10 +321,11 @@ impl std::fmt::Display for Literal {
             Literal::Int(v) => write!(f, "{v}"),
             Literal::Float(v) => write!(f, "{v:?}"),
             Literal::String(v) => {
-                if v.len() < 50 {
+                if v.len() <= 50 {
                     write!(f, "{v:?}")
                 } else {
-                    write!(f, "{:?}...", &v[0..50])
+                    let cutoff = v.floor_char_boundary(50);
+                    write!(f, "{:?}...", &v[0..cutoff])
                 }
             }
             Literal::ClosureInfo(v) => {

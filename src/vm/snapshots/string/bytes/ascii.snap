@@ -1,0 +1,11 @@
+---
+source: src/vm/tests.rs
+expression: snapshot
+---
+SOURCE
+do {
+bytes("hello")
+}
+
+OK
+[Int(104), Int(101), Int(108), Int(108), Int(111)]

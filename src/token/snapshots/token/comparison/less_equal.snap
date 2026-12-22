@@ -1,0 +1,13 @@
+---
+source: src/token/tests.rs
+expression: snapshot
+---
+SOURCE
+//tokenize
+
+<=
+
+TOKENS
+[
+    Le("<=", 12..14),
+]

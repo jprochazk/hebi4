@@ -1,0 +1,6 @@
+let sum = 0
+for i in 0..4 {
+  if i == 2 { break }
+  sum += i
+}
+sum

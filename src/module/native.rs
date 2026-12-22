@@ -462,7 +462,7 @@ impl TryIntoHebiValue for &'static str {
     fn try_into_hebi_value(self, cx: &mut Context<'_>) -> Result<ValueRaw> {
         // TODO: string interning
         let local = Str::new(cx, self);
-        Ok(ValueRaw::Str(local.id()))
+        Ok(ValueRaw::Str(local.id(cx.heap())))
     }
 }
 
@@ -472,7 +472,7 @@ impl TryIntoHebiValue for String {
     fn try_into_hebi_value(self, cx: &mut Context<'_>) -> Result<ValueRaw> {
         // TODO: string interning
         let local = Str::new(cx, self);
-        Ok(ValueRaw::Str(local.id()))
+        Ok(ValueRaw::Str(local.id(cx.heap())))
     }
 }
 
@@ -487,87 +487,87 @@ impl<T: TryIntoHebiValue> TryIntoHebiValue for Vec<T> {
                 .set_raw(index, raw)
                 .expect("index is within pre-allocated list length");
         }
-        Ok(ValueRaw::List(list.id()))
+        Ok(ValueRaw::List(list.id(cx.heap())))
     }
 }
 
 impl Sealed for ValueRoot {}
 impl TryIntoHebiValue for ValueRoot {
     #[inline]
-    fn try_into_hebi_value(self, _: &mut Context<'_>) -> Result<ValueRaw> {
-        Ok(self.raw())
+    fn try_into_hebi_value(self, cx: &mut Context<'_>) -> Result<ValueRaw> {
+        Ok(self.raw(cx.heap()))
     }
 }
 
 impl Sealed for &ValueRoot {}
 impl TryIntoHebiValue for &ValueRoot {
     #[inline]
-    fn try_into_hebi_value(self, _: &mut Context<'_>) -> Result<ValueRaw> {
-        Ok(self.raw())
+    fn try_into_hebi_value(self, cx: &mut Context<'_>) -> Result<ValueRaw> {
+        Ok(self.raw(cx.heap()))
     }
 }
 
 impl Sealed for AnyRoot {}
 impl TryIntoHebiValue for AnyRoot {
     #[inline]
-    fn try_into_hebi_value(self, _: &mut Context<'_>) -> Result<ValueRaw> {
-        Ok(self.any_id().into_value_raw())
+    fn try_into_hebi_value(self, cx: &mut Context<'_>) -> Result<ValueRaw> {
+        Ok(self.any_id(cx.heap()).into_value_raw())
     }
 }
 
 impl Sealed for &AnyRoot {}
 impl TryIntoHebiValue for &AnyRoot {
     #[inline]
-    fn try_into_hebi_value(self, _: &mut Context<'_>) -> Result<ValueRaw> {
-        Ok(self.any_id().into_value_raw())
+    fn try_into_hebi_value(self, cx: &mut Context<'_>) -> Result<ValueRaw> {
+        Ok(self.any_id(cx.heap()).into_value_raw())
     }
 }
 
 impl<T: Managed> Sealed for Root<T> {}
 impl<T: Managed> TryIntoHebiValue for Root<T> {
     #[inline]
-    fn try_into_hebi_value(self, _: &mut Context<'_>) -> Result<ValueRaw> {
-        Ok(T::into_value_raw(self.id()))
+    fn try_into_hebi_value(self, cx: &mut Context<'_>) -> Result<ValueRaw> {
+        Ok(T::into_value_raw(self.id(cx.heap())))
     }
 }
 
 impl<T: Managed> Sealed for &Root<T> {}
 impl<T: Managed> TryIntoHebiValue for &Root<T> {
     #[inline]
-    fn try_into_hebi_value(self, _: &mut Context<'_>) -> Result<ValueRaw> {
-        Ok(T::into_value_raw(self.id()))
+    fn try_into_hebi_value(self, cx: &mut Context<'_>) -> Result<ValueRaw> {
+        Ok(T::into_value_raw(self.id(cx.heap())))
     }
 }
 
 impl<T: Managed> Sealed for Local<'_, T> {}
 impl<T: Managed> TryIntoHebiValue for Local<'_, T> {
     #[inline]
-    fn try_into_hebi_value(self, _: &mut Context<'_>) -> Result<ValueRaw> {
-        Ok(T::into_value_raw(self.id()))
+    fn try_into_hebi_value(self, cx: &mut Context<'_>) -> Result<ValueRaw> {
+        Ok(T::into_value_raw(self.id(cx.heap())))
     }
 }
 
 impl<T: ExternData> Sealed for Extern<'_, T> {}
 impl<T: ExternData> TryIntoHebiValue for Extern<'_, T> {
     #[inline]
-    fn try_into_hebi_value(self, _: &mut Context<'_>) -> Result<ValueRaw> {
-        Ok(ValueRaw::Extern(self.inner.id()))
+    fn try_into_hebi_value(self, cx: &mut Context<'_>) -> Result<ValueRaw> {
+        Ok(ValueRaw::Extern(self.inner.id(cx.heap())))
     }
 }
 
 impl Sealed for AnyLocal<'_> {}
 impl TryIntoHebiValue for AnyLocal<'_> {
     #[inline]
-    fn try_into_hebi_value(self, _: &mut Context<'_>) -> Result<ValueRaw> {
-        Ok(self.any_id().into_value_raw())
+    fn try_into_hebi_value(self, cx: &mut Context<'_>) -> Result<ValueRaw> {
+        Ok(self.any_id(cx.heap()).into_value_raw())
     }
 }
 
 impl Sealed for Value<'_> {}
 impl TryIntoHebiValue for Value<'_> {
     #[inline]
-    fn try_into_hebi_value(self, _: &mut Context<'_>) -> Result<ValueRaw> {
-        Ok(self.raw())
+    fn try_into_hebi_value(self, cx: &mut Context<'_>) -> Result<ValueRaw> {
+        Ok(self.raw(cx.heap()))
     }
 }
 
@@ -638,32 +638,46 @@ impl<'a> Value<'a> {
     }
 
     #[inline]
-    pub(crate) fn raw(self) -> ValueRaw {
+    pub(crate) fn raw(self, heap: &Heap) -> ValueRaw {
         match self {
             Value::Nil => ValueRaw::Nil,
             Value::Bool(val) => ValueRaw::Bool(val),
             Value::Int(val) => ValueRaw::Int(val),
             Value::Float(val) => ValueRaw::Float(val),
-            Value::Object(obj) => obj.any_id().into_value_raw(),
+            Value::Object(obj) => obj.any_id(heap).into_value_raw(),
         }
     }
 
     #[inline]
     pub fn as_ref<'h>(self, heap: &'h Heap) -> ValueRef<'h> {
-        if let Value::Object(obj) = self {
-            assert_eq!(obj.heap_id(), heap.id(), "Value used with a different Heap");
-        }
-        ValueRef::from_raw(heap, self.raw())
+        ValueRef::from_raw(heap, self.raw(heap))
+    }
+
+    #[inline]
+    pub fn eq(self, heap: &Heap, other: Value<'_>) -> Option<bool> {
+        self.raw(heap).eq(heap, other.raw(heap))
     }
 
     #[inline]
     pub fn coerce_bool(self) -> bool {
-        self.raw().coerce_bool()
+        match self {
+            Value::Nil => false,
+            Value::Bool(val) => val,
+            Value::Int(val) => val != 0,
+            Value::Float(val) => val != 0.0,
+            Value::Object(_) => true,
+        }
     }
 
     #[inline]
     pub fn type_name(self) -> &'static str {
-        self.raw().type_name()
+        match self {
+            Value::Nil => "Nil",
+            Value::Bool(_) => "Bool",
+            Value::Int(_) => "Int",
+            Value::Float(_) => "Float",
+            Value::Object(obj) => obj.type_name(),
+        }
     }
 
     #[inline]
@@ -676,10 +690,8 @@ impl<'a> Value<'a> {
 
     #[inline]
     pub fn root(self, heap: &mut Heap) -> ValueRoot {
-        if let Value::Object(obj) = self {
-            assert_eq!(obj.heap_id(), heap.id(), "Value used with a different Heap");
-        }
-        heap.root_value(self.raw())
+        let raw = self.raw(heap);
+        heap.root_value(raw)
     }
 }
 

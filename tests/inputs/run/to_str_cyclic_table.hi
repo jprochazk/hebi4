@@ -1,3 +1,0 @@
-let t = {}
-t.x = t
-type_name(to_str(t))

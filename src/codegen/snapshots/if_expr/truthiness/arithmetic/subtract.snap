@@ -1,0 +1,27 @@
+---
+source: src/codegen/tests.rs
+expression: snapshot
+---
+SOURCE
+do {
+let a = 5
+if a - 5 { return 2 }
+nil
+}
+
+OK
+.fn @main
+  params 0
+  stack 3
+  .locals
+    a = r1
+  .code
+  0  lsmi r1, 5
+  1  sub r2, r1, 5
+  2  istrue r2
+  3  jmp .L0
+  4  lsmi r0, 2
+  5  ret
+  .L0:
+  6  lnil r0
+  7  ret

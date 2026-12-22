@@ -1,0 +1,6 @@
+//parse
+
+fn test(a, b, c) {
+  collect(a, b, c)
+}
+test(1, 2, 3)

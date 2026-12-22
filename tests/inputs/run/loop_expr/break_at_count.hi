@@ -1,0 +1,6 @@
+let v = 0
+loop {
+  if v == 2 { break }
+  v += 1
+}
+v

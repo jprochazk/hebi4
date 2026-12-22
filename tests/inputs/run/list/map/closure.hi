@@ -1,0 +1,5 @@
+//module
+fn multiply_by(y) {
+  return (fn(x) { x * y })
+}
+map([1, 2], multiply_by(10))

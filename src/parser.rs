@@ -419,13 +419,14 @@ fn parse_expr_if(p: &mut State, buf: &Bump, is_top_level: bool) -> Result<Spanne
         let else_span = p.span();
         p.advance(); // else
 
+        if tail.is_some() {
+            return error_span("duplicate `else` branch", else_span).into();
+        }
+
         if p.eat(t![if]) {
             branches.push(parse_bare_branch(p, buf)?);
-        } else if tail.is_none() {
-            tail = Some(parse_block(p, buf)?);
         } else {
-            // duplicate tail
-            return error_span("duplicate `else` branch", else_span).into();
+            tail = Some(parse_block(p, buf)?);
         }
     }
 
@@ -1052,9 +1053,12 @@ fn parse_expr_use(p: &mut State, buf: &Bump) -> Result<Spanned<Expr>> {
 }
 
 fn parse_expr_group(p: &mut State, buf: &Bump) -> Result<Spanned<Expr>> {
+    let start = p.span().start();
     p.must(t!["("])?;
-    let inner = parse_expr(p, buf)?;
+    let mut inner = parse_expr(p, buf)?;
+    let end = p.span().end();
     p.must(t![")"])?;
+    inner.span = (start..end).into();
     Ok(inner)
 }
 

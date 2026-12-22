@@ -1,0 +1,13 @@
+---
+source: src/vm/tests.rs
+expression: snapshot
+---
+SOURCE
+do {
+let a = 0
+let b = 9
+a or b
+}
+
+OK
+Int(9)

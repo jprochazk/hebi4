@@ -1,7 +1,0 @@
-fn f() {}
-
-let a = 0
-let b = 1
-
-// even without args, `mov` must still be emitted
-a = f()

@@ -1,0 +1,28 @@
+---
+source: src/vm/tests.rs
+expression: snapshot
+---
+SOURCE
+do {
+let value = 1
+value + "a"
+}
+
+ERROR
+type mismatch
+3 |  value + "a"
+  |  ^^^^^^^^^^^
+
+
+DISASM:
+
+.fn @main
+  params 0
+  stack 3
+  .locals
+    value = r1
+  .code
+  0  lsmi r1, 1
+  1  lstr r2, "a"
+  2  add r0, r1, r2
+  3  ret

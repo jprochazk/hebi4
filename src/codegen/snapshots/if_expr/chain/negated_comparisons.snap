@@ -1,0 +1,63 @@
+---
+source: src/codegen/tests.rs
+expression: snapshot
+---
+SOURCE
+do {
+let a = 0
+let b = 1
+if not (a < b) {}
+else if not (a > b) {}
+else if not (a <= b) {}
+else if not (a >= b) {}
+else if not (a == b) {}
+else if not (a != b) {}
+}
+
+OK
+.fn @main
+  params 0
+  stack 3
+  .locals
+    a = r1
+    b = r2
+  .code
+   0  lsmi r1, 0
+   1  lsmi r2, 1
+   2  isltv r0, r1, r2
+   3  isfalse r0
+   4  jmp .L0
+   5  lnil r0
+   6  jmp .L6
+  .L0:
+   7  isgtv r0, r1, r2
+   8  isfalse r0
+   9  jmp .L1
+  10  lnil r0
+  11  jmp .L6
+  .L1:
+  12  islev r0, r1, r2
+  13  isfalse r0
+  14  jmp .L2
+  15  lnil r0
+  16  jmp .L6
+  .L2:
+  17  isgev r0, r1, r2
+  18  isfalse r0
+  19  jmp .L3
+  20  lnil r0
+  21  jmp .L6
+  .L3:
+  22  isne r1, r2
+  23  jmp .L4
+  24  lnil r0
+  25  jmp .L6
+  .L4:
+  26  iseq r1, r2
+  27  jmp .L5
+  28  lnil r0
+  29  jmp .L6
+  .L5:
+  30  lnil r0
+  .L6:
+  31  ret

@@ -1,0 +1,13 @@
+---
+source: src/token/tests.rs
+expression: snapshot
+---
+SOURCE
+//tokenize
+
+not
+
+TOKENS
+[
+    Not("not", 12..15),
+]

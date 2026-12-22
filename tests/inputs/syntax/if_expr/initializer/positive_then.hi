@@ -1,0 +1,4 @@
+//parse
+
+let ternary =
+  if true { 1 } else { 0 }

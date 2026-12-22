@@ -1,0 +1,13 @@
+---
+source: src/vm/tests.rs
+expression: snapshot
+---
+SOURCE
+do {
+let table_cycle = {}
+table_cycle.self = table_cycle
+try(fn() { table_cycle == table_cycle })
+}
+
+OK
+"error (68..94): maximum recursion depth exceeded"

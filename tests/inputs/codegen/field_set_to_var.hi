@@ -1,4 +1,0 @@
-let a = {foo:0}
-let v = 1
-a.foo = v
-

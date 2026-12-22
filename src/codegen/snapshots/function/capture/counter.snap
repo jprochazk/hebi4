@@ -1,0 +1,53 @@
+---
+source: src/codegen/tests.rs
+expression: snapshot
+---
+SOURCE
+do {
+fn counter() {
+  let n = 0
+  return (fn() {
+    n += 1
+    n
+  })
+}
+let c = counter()
+c()
+c()
+}
+
+OK
+.fn @main
+  params 0
+  stack 4
+  .locals
+    counter = r1
+    c = r2
+  .code
+  0  lclosure r1, l0   ; counter, uv=0
+  1  call r2, r1, 0   ; dyn
+  2  call r3, r2, 0   ; dyn
+  3  call r3, r2, 0   ; dyn
+  4  retv r3
+
+.fn counter
+  params 0
+  stack 2
+  .locals
+    n = r1
+  .code
+  0  lsmi r1, 0
+  1  lclosure r0, l0   ; closure{@47..69}, uv=1
+  2  ret
+
+.fn closure{@47..69}
+  params 0
+  stack 2
+  .upvalues
+    n = r1
+  .code
+  0  luv r1, u0
+  1  add r1, r1, 1
+  2  suv u0, r1
+  3  luv r0, u0
+  4  ret

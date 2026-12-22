@@ -1,0 +1,69 @@
+---
+source: src/parser/tests.rs
+expression: snapshot
+---
+SOURCE
+//parse
+
+a or b and c == d < e + f * g
+
+OK
+Root(
+    [
+        StmtExpr(
+            Infix(
+                Or,
+                GetVar(
+                    Ident(
+                        "a",
+                    ),
+                ),
+                Infix(
+                    And,
+                    GetVar(
+                        Ident(
+                            "b",
+                        ),
+                    ),
+                    Infix(
+                        Eq,
+                        GetVar(
+                            Ident(
+                                "c",
+                            ),
+                        ),
+                        Infix(
+                            Lt,
+                            GetVar(
+                                Ident(
+                                    "d",
+                                ),
+                            ),
+                            Infix(
+                                Add,
+                                GetVar(
+                                    Ident(
+                                        "e",
+                                    ),
+                                ),
+                                Infix(
+                                    Mul,
+                                    GetVar(
+                                        Ident(
+                                            "f",
+                                        ),
+                                    ),
+                                    GetVar(
+                                        Ident(
+                                            "g",
+                                        ),
+                                    ),
+                                ),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+        ),
+    ],
+)

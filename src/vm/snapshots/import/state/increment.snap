@@ -1,0 +1,15 @@
+---
+source: src/vm/tests.rs
+expression: snapshot
+---
+SOURCE
+do {
+import {reset, inc, get} from "test2"
+
+reset()
+inc(1)
+get()
+}
+
+OK
+Int(1)

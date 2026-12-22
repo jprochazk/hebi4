@@ -1,0 +1,9 @@
+let max = 9223372036854775807
+let values = []
+for i in max..=max {
+  append(values, i)
+  if list_len(values) > 2 {
+    break
+  }
+}
+values

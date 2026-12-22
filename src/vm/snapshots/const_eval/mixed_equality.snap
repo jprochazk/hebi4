@@ -1,0 +1,11 @@
+---
+source: src/vm/tests.rs
+expression: snapshot
+---
+SOURCE
+do {
+[1 == "x", 1 != "x", nil == 1, nil != 1]
+}
+
+OK
+[Bool(false), Bool(true), Bool(false), Bool(true)]

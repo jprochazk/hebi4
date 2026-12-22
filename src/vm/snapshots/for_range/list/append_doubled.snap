@@ -1,0 +1,16 @@
+---
+source: src/vm/tests.rs
+expression: snapshot
+---
+SOURCE
+do {
+let source = [1, 2]
+let result = []
+for i in 0..list_len(source) {
+  append(result, source[i] * 2)
+}
+result
+}
+
+OK
+[Int(2), Int(4)]

@@ -1,0 +1,28 @@
+---
+source: src/parser/tests.rs
+expression: snapshot
+---
+SOURCE
+//parse
+
+test(1)
+
+OK
+Root(
+    [
+        StmtExpr(
+            Call(
+                GetVar(
+                    Ident(
+                        "test",
+                    ),
+                ),
+                [
+                    Int32(
+                        1,
+                    ),
+                ],
+            ),
+        ),
+    ],
+)

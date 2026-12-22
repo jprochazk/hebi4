@@ -1,0 +1,5 @@
+//parse
+
+fn fib_rec(n) {
+  if n < 2 { n } else { fib_rec(n-1) + fib_rec(n-2) }
+}

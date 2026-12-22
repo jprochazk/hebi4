@@ -1,0 +1,20 @@
+---
+source: src/vm/tests.rs
+expression: snapshot
+---
+SOURCE
+do {
+fn f() {
+  let a = 10
+}
+
+let a = 0
+let v = 0
+let b = 0
+
+v = f()
+b
+}
+
+OK
+Int(0)

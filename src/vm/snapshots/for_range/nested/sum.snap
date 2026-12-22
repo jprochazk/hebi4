@@ -1,0 +1,17 @@
+---
+source: src/vm/tests.rs
+expression: snapshot
+---
+SOURCE
+do {
+let sum = 0
+for i in 0..2 {
+  for j in 0..2 {
+    sum += i * 10 + j
+  }
+}
+sum
+}
+
+OK
+Int(22)

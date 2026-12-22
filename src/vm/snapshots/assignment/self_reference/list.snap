@@ -1,0 +1,13 @@
+---
+source: src/vm/tests.rs
+expression: snapshot
+---
+SOURCE
+do {
+let x = 10
+x = [x, x + 1]
+x
+}
+
+OK
+[Int(10), Int(11)]

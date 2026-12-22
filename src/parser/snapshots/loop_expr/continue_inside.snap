@@ -1,0 +1,23 @@
+---
+source: src/parser/tests.rs
+expression: snapshot
+---
+SOURCE
+//parse
+
+loop {
+  continue
+}
+
+OK
+Root(
+    [
+        Loop(
+            [
+                StmtExpr(
+                    Continue,
+                ),
+            ],
+        ),
+    ],
+)

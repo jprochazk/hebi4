@@ -1,0 +1,13 @@
+---
+source: src/token/tests.rs
+expression: snapshot
+---
+SOURCE
+//tokenize
+
+123456789.123456789
+
+TOKENS
+[
+    Float("123456789.123456789", 12..31),
+]

@@ -1,0 +1,27 @@
+---
+source: src/codegen/tests.rs
+expression: snapshot
+---
+SOURCE
+do {
+let result = 0
+let a = 1.0
+let b = 1.0
+result = a + b
+}
+
+OK
+.fn @main
+  params 0
+  stack 4
+  .locals
+    result = r1
+    a = r2
+    b = r3
+  .code
+  0  lsmi r1, 0
+  1  lnum r2, 1.0
+  2  lnum r3, 1.0
+  3  add r1, r2, r3
+  4  lnil r0
+  5  ret

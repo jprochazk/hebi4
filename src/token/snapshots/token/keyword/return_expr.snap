@@ -1,0 +1,13 @@
+---
+source: src/token/tests.rs
+expression: snapshot
+---
+SOURCE
+//tokenize
+
+return
+
+TOKENS
+[
+    Return("return", 12..18),
+]

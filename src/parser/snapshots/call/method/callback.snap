@@ -1,0 +1,102 @@
+---
+source: src/parser/tests.rs
+expression: snapshot
+---
+SOURCE
+//parse
+
+svc.GET("/", fn(req, res) {
+  res.body(fmt("{name}", { name: req.params.name }))
+})
+
+OK
+Root(
+    [
+        StmtExpr(
+            Call(
+                GetField(
+                    GetVar(
+                        Ident(
+                            "svc",
+                        ),
+                    ),
+                    Ident(
+                        "GET",
+                    ),
+                ),
+                [
+                    Str(
+                        "/",
+                    ),
+                    FuncAnon(
+                        None,
+                        Block(
+                            [
+                                StmtExpr(
+                                    Call(
+                                        GetField(
+                                            GetVar(
+                                                Ident(
+                                                    "res",
+                                                ),
+                                            ),
+                                            Ident(
+                                                "body",
+                                            ),
+                                        ),
+                                        [
+                                            Call(
+                                                GetVar(
+                                                    Ident(
+                                                        "fmt",
+                                                    ),
+                                                ),
+                                                [
+                                                    Str(
+                                                        "{name}",
+                                                    ),
+                                                    Table(
+                                                        [
+                                                            TableEntry(
+                                                                Str(
+                                                                    "name",
+                                                                ),
+                                                                GetField(
+                                                                    GetField(
+                                                                        GetVar(
+                                                                            Ident(
+                                                                                "req",
+                                                                            ),
+                                                                        ),
+                                                                        Ident(
+                                                                            "params",
+                                                                        ),
+                                                                    ),
+                                                                    Ident(
+                                                                        "name",
+                                                                    ),
+                                                                ),
+                                                            ),
+                                                        ],
+                                                    ),
+                                                ],
+                                            ),
+                                        ],
+                                    ),
+                                ),
+                            ],
+                        ),
+                        [
+                            Ident(
+                                "req",
+                            ),
+                            Ident(
+                                "res",
+                            ),
+                        ],
+                    ),
+                ],
+            ),
+        ),
+    ],
+)

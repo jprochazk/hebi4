@@ -325,6 +325,58 @@ v[0] + v[1]
 
 Only _integers_ are valid indices.
 
+### Value comparison
+
+The `==` operator tests for equality.
+
+Hebi supports mixed-type comparisons, meaning values with different types may be compared at runtime:
+
+```js
+let v = 0
+
+print(v == nil) // false
+```
+
+`nil` and `boolean` are compared by value, and the comparison always yields `false` when comparing to a different type.
+
+Before integers and floats are compared, first they are coerced if needed:
+
+```js
+let a = 200
+let b = 3.14
+let c = 3.14
+
+print(a == b) // false
+print(b == c) // true
+```
+
+Lists and tables are compared structurally. That means both the length and contents must match:
+
+```js
+let a = [0, 1, 2]
+let b = [0, 1, 2]
+
+print(a == b) // true
+```
+
+```js
+let a = {a: 0, b: 1, c: 2}
+let b = {a: 0, b: 1, c: 2}
+
+print(a == b) // true
+```
+
+Comparisons between objects with reference cycles will fail with an error:
+
+```js
+let a = []
+let b = []
+append(a, b)
+append(b, a)
+
+print(a == b) // error: maximum recursion depth exceeded
+```
+
 #### Tables
 
 A table is a sequence of _key-value pairs_. They are sometimes called _hash maps_ or _associative arrays_.

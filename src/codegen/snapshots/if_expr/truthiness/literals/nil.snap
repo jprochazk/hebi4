@@ -1,0 +1,22 @@
+---
+source: src/codegen/tests.rs
+expression: snapshot
+---
+SOURCE
+do {
+if nil { return 7 }
+}
+
+OK
+.fn @main
+  params 0
+  stack 1
+  .code
+  0  lnil r0
+  1  istrue r0
+  2  jmp .L0
+  3  lsmi r0, 7
+  4  ret
+  .L0:
+  5  lnil r0
+  6  ret

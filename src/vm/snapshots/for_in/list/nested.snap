@@ -1,0 +1,16 @@
+---
+source: src/vm/tests.rs
+expression: snapshot
+---
+SOURCE
+//module
+let result = []
+for outer in [[1, 2], [3, 4]] {
+  for inner in outer {
+    append(result, inner)
+  }
+}
+result
+
+OK
+[Int(1), Int(2), Int(3), Int(4)]

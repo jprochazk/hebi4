@@ -1,0 +1,2 @@
+if false { return 6 }
+nil

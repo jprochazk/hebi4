@@ -1,0 +1,13 @@
+---
+source: src/parser/tests.rs
+expression: snapshot
+---
+SOURCE
+//tokenize,parse
+
+0a
+
+ERROR
+unexpected token "0a"
+3 |  0a
+  |  ^^

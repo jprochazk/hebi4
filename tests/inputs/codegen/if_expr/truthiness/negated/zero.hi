@@ -1,0 +1,2 @@
+let y = 0
+if not y { return 2 }

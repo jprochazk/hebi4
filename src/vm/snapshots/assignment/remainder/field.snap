@@ -1,0 +1,13 @@
+---
+source: src/vm/tests.rs
+expression: snapshot
+---
+SOURCE
+do {
+let t = { a: 10 }
+t.a %= 3
+t.a
+}
+
+OK
+Int(1)

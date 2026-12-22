@@ -1,0 +1,18 @@
+---
+source: src/token/tests.rs
+expression: snapshot
+---
+SOURCE
+//tokenize
+
+({[]})
+
+TOKENS
+[
+    ParenL("(", 12..13),
+    BraceL("{", 13..14),
+    BracketL("[", 14..15),
+    BracketR("]", 15..16),
+    BraceR("}", 16..17),
+    ParenR(")", 17..18),
+]

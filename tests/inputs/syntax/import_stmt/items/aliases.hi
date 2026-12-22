@@ -1,0 +1,3 @@
+//parse
+
+import {a as x, b as y, c as z} from "module"

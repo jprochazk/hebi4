@@ -1,0 +1,13 @@
+---
+source: src/token/tests.rs
+expression: snapshot
+---
+SOURCE
+//tokenize
+
+else
+
+TOKENS
+[
+    Else("else", 12..16),
+]

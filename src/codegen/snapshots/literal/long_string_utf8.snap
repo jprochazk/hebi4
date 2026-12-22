@@ -1,0 +1,16 @@
+---
+source: src/codegen/tests.rs
+expression: snapshot
+---
+SOURCE
+do {
+"0000000000000000000000000000000000000000000000000ébb"
+}
+
+OK
+.fn @main
+  params 0
+  stack 1
+  .code
+  0  lstr r0, "0000000000000000000000000000000000000000000000000"...
+  1  ret

@@ -1,0 +1,4 @@
+//module
+let value = 0
+print(value)
+nil

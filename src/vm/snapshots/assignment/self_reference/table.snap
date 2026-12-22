@@ -1,0 +1,13 @@
+---
+source: src/vm/tests.rs
+expression: snapshot
+---
+SOURCE
+do {
+let y = 20
+y = { a: y, b: y + 1 }
+y
+}
+
+OK
+{"a": Int(20), "b": Int(21)}

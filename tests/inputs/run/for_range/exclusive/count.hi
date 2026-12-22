@@ -1,0 +1,5 @@
+let count = 0
+for i in 0..2 {
+  count += 1
+}
+count

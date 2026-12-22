@@ -1,0 +1,9 @@
+//module
+let i = 0
+fn outer() {
+  fn inner() { i += 1 }
+  inner
+}
+
+outer()()
+i

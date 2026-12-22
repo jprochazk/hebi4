@@ -1,0 +1,5 @@
+//parse
+
+svc.GET("/", fn(req, res) {
+  res.body(fmt("{name}", { name: req.params.name }))
+})

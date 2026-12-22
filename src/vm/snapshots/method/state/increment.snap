@@ -1,0 +1,21 @@
+---
+source: src/vm/tests.rs
+expression: snapshot
+---
+SOURCE
+do {
+fn Counter() {
+  let state = {v: 0}
+  state.inc = fn() {
+    state.v += 1
+  }
+  return state
+}
+
+let c = Counter()
+c.inc()
+c.v
+}
+
+OK
+Int(1)

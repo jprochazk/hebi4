@@ -1,0 +1,11 @@
+---
+source: src/vm/tests.rs
+expression: snapshot
+---
+SOURCE
+do {
+assert_eq({a: 1, b: [2]}, {b: [2], a: 1})
+}
+
+OK
+Nil

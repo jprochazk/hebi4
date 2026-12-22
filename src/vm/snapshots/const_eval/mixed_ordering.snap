@@ -1,0 +1,25 @@
+---
+source: src/vm/tests.rs
+expression: snapshot
+---
+SOURCE
+do {
+1 < "x"
+}
+
+ERROR
+type mismatch
+2 |  1 < "x"
+  |  ^^^^^^^
+
+
+DISASM:
+
+.fn @main
+  params 0
+  stack 2
+  .code
+  0  lsmi r0, 1
+  1  lstr r1, "x"
+  2  isltv r0, r0, r1
+  3  ret

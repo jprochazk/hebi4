@@ -1,0 +1,13 @@
+---
+source: src/vm/tests.rs
+expression: snapshot
+---
+SOURCE
+do {
+let l = [10]
+l[0] %= 3
+l[0]
+}
+
+OK
+Int(1)

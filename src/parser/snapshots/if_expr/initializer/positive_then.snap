@@ -1,0 +1,43 @@
+---
+source: src/parser/tests.rs
+expression: snapshot
+---
+SOURCE
+//parse
+
+let ternary =
+  if true { 1 } else { 0 }
+
+OK
+Root(
+    [
+        Var(
+            Ident(
+                "ternary",
+            ),
+            IfSimple(
+                Bool(
+                    true,
+                ),
+                Some(
+                    Block(
+                        [
+                            StmtExpr(
+                                Int32(
+                                    0,
+                                ),
+                            ),
+                        ],
+                    ),
+                ),
+                [
+                    StmtExpr(
+                        Int32(
+                            1,
+                        ),
+                    ),
+                ],
+            ),
+        ),
+    ],
+)

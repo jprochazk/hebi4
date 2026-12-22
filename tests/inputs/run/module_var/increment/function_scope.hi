@@ -1,0 +1,6 @@
+//module
+let i = 0
+fn inc() { i += 1 }
+
+inc()
+i

@@ -1,0 +1,13 @@
+//module
+fn fold(list, init, callback) {
+  let acc = init
+  for line in list {
+    acc = callback(acc, line)
+  }
+  acc
+}
+
+fold(["L1", "R1"], {x: 0}, fn(state, line) {
+  let parts = split_at(line, 1)
+  state.x += parse_int(parts[1])
+})

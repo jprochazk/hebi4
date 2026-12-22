@@ -1,0 +1,15 @@
+---
+source: src/vm/tests.rs
+expression: snapshot
+---
+SOURCE
+//module
+fn leaf() { "ok" }
+fn inner() { try(leaf) }
+fn middle() { try(inner) }
+fn outer() { try(middle) }
+
+outer()
+
+OK
+"ok"

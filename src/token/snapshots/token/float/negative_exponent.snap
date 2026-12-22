@@ -1,0 +1,13 @@
+---
+source: src/token/tests.rs
+expression: snapshot
+---
+SOURCE
+//tokenize
+
+1.1e-100
+
+TOKENS
+[
+    Float("1.1e-100", 12..20),
+]

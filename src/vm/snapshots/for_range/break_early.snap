@@ -1,0 +1,16 @@
+---
+source: src/vm/tests.rs
+expression: snapshot
+---
+SOURCE
+do {
+let sum = 0
+for i in 0..4 {
+  if i == 2 { break }
+  sum += i
+}
+sum
+}
+
+OK
+Int(1)

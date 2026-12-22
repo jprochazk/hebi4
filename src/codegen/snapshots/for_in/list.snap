@@ -1,0 +1,32 @@
+---
+source: src/codegen/tests.rs
+expression: snapshot
+---
+SOURCE
+do {
+for v in [1] {
+  print(v)
+}
+}
+
+OK
+.fn @main
+  params 0
+  stack 5
+  .locals
+    v = r2
+  .code
+   0  llist r1, 1
+   1  lsmi r2, 1
+   2  sidxn r1, 0, r2
+   3  iter r1, r1
+  .L0:
+   4  call r2, r1, 0   ; dyn
+   5  isnotnil r2
+   6  jmp .L1
+   7  mov r4, r2
+   8  call r3, print
+   9  jmp .L0
+  .L1:
+  10  lnil r0
+  11  ret

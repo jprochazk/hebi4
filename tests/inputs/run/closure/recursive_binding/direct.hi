@@ -1,0 +1,10 @@
+//module
+fn main() {
+  fn outer() {
+    fn inner() { outer }
+    inner()
+  }
+  outer()
+}
+
+main()

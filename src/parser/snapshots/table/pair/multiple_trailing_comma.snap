@@ -1,0 +1,36 @@
+---
+source: src/parser/tests.rs
+expression: snapshot
+---
+SOURCE
+//parse
+
+{a:0, b:1,}
+
+OK
+Root(
+    [
+        StmtExpr(
+            Table(
+                [
+                    TableEntry(
+                        Str(
+                            "a",
+                        ),
+                        Int32(
+                            0,
+                        ),
+                    ),
+                    TableEntry(
+                        Str(
+                            "b",
+                        ),
+                        Int32(
+                            1,
+                        ),
+                    ),
+                ],
+            ),
+        ),
+    ],
+)

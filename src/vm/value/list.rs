@@ -90,25 +90,9 @@ impl List {
         self.items.get(index).copied()
     }
 
-    /// Append `value` to the list.
-    #[inline]
-    pub fn push(&mut self, value: Value<'_>) {
-        self.items.push(value.raw());
-    }
-
     #[inline]
     pub(crate) fn push_raw(&mut self, value: ValueRaw) {
         self.items.push(value);
-    }
-
-    /// Set `self[index]` to `value`.
-    #[inline]
-    pub fn set(&mut self, index: usize, value: Value<'_>) -> Result<(), IndexOutOfBounds> {
-        let Some(slot) = self.items.get_mut(index) else {
-            return Err(IndexOutOfBounds(index));
-        };
-        *slot = value.raw();
-        Ok(())
     }
 
     #[inline]
@@ -132,6 +116,25 @@ impl Local<'_, List> {
         let raw = self.as_ref(scope).get_raw(index)?;
         Some(scope.root_local(raw))
     }
+
+    /// Appends `value` to the list.
+    #[inline]
+    pub fn push(self, heap: &mut Heap, value: Value<'_>) {
+        let raw = value.raw(heap);
+        self.as_mut(heap).push_raw(raw);
+    }
+
+    /// Sets `self[index]` to `value`.
+    #[inline]
+    pub fn set(
+        self,
+        heap: &mut Heap,
+        index: usize,
+        value: Value<'_>,
+    ) -> Result<(), IndexOutOfBounds> {
+        let raw = value.raw(heap);
+        self.as_mut(heap).set_raw(index, raw)
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -154,7 +157,7 @@ mod tests {
         let mut heap = Heap::new();
         heap.scope(|scope| {
             let list = List::new(scope, 128);
-            list.as_mut(scope).push(Value::Int(10));
+            list.push(scope, Value::Int(10));
 
             // `list` is safe from collection
             assert_eq!(scope.live_objects(), 1);

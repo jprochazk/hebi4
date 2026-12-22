@@ -1,0 +1,106 @@
+---
+source: src/parser/tests.rs
+expression: snapshot
+---
+SOURCE
+//parse
+
+loop {
+  if n == 0 { break }
+  let next = prev + curr
+  prev = curr
+  curr = next
+  n -= 1
+}
+
+OK
+Root(
+    [
+        Loop(
+            [
+                StmtExpr(
+                    IfSimple(
+                        Infix(
+                            Eq,
+                            GetVar(
+                                Ident(
+                                    "n",
+                                ),
+                            ),
+                            Int32(
+                                0,
+                            ),
+                        ),
+                        None,
+                        [
+                            StmtExpr(
+                                Break,
+                            ),
+                        ],
+                    ),
+                ),
+                Var(
+                    Ident(
+                        "next",
+                    ),
+                    Infix(
+                        Add,
+                        GetVar(
+                            Ident(
+                                "prev",
+                            ),
+                        ),
+                        GetVar(
+                            Ident(
+                                "curr",
+                            ),
+                        ),
+                    ),
+                ),
+                StmtExpr(
+                    SetVar(
+                        None,
+                        GetVar(
+                            Ident(
+                                "prev",
+                            ),
+                        ),
+                        GetVar(
+                            Ident(
+                                "curr",
+                            ),
+                        ),
+                    ),
+                ),
+                StmtExpr(
+                    SetVar(
+                        None,
+                        GetVar(
+                            Ident(
+                                "curr",
+                            ),
+                        ),
+                        GetVar(
+                            Ident(
+                                "next",
+                            ),
+                        ),
+                    ),
+                ),
+                StmtExpr(
+                    SetVar(
+                        Sub,
+                        GetVar(
+                            Ident(
+                                "n",
+                            ),
+                        ),
+                        Int32(
+                            1,
+                        ),
+                    ),
+                ),
+            ],
+        ),
+    ],
+)

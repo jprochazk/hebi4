@@ -110,9 +110,108 @@ impl ValueRaw {
     }
 
     #[inline]
+    pub fn eq(self, heap: &Heap, other: ValueRaw) -> Option<bool> {
+        values_eq(heap, self, other)
+    }
+
+    #[inline]
     pub(crate) fn debug<'h>(self, heap: &'h Heap) -> DebugValue<'h> {
         DebugValue::new(heap, self)
     }
+}
+
+pub(crate) const MAX_TRAVERSAL_DEPTH: usize = 64;
+
+/// Compares two raw values according to Hebi equality semantics.
+///
+/// Returns `None` if structural comparison exceeds the traversal depth limit.
+#[inline]
+pub fn values_eq(heap: &Heap, lhs: ValueRaw, rhs: ValueRaw) -> Option<bool> {
+    values_eq_depth(heap, lhs, rhs, 0)
+}
+
+#[inline]
+fn values_eq_depth(heap: &Heap, lhs: ValueRaw, rhs: ValueRaw, depth: usize) -> Option<bool> {
+    use ValueRaw::*;
+    match (lhs, rhs) {
+        // primitives
+        (Nil, Nil) => Some(true),
+        (Bool(lhs), Bool(rhs)) => Some(lhs == rhs),
+
+        // numeric coercion
+        (Int(lhs), Int(rhs)) => Some(lhs == rhs),
+        (Float(lhs), Float(rhs)) => Some(lhs == rhs),
+        (Float(lhs), Int(rhs)) => Some(lhs == (rhs as f64)),
+        (Int(lhs), Float(rhs)) => Some((lhs as f64) == rhs),
+
+        // structural eq
+        (Str(lhs), Str(rhs)) => Some(heap.get(lhs).as_str() == heap.get(rhs).as_str()),
+        (List(lhs), List(rhs)) => values_eq_list(heap, lhs, rhs, depth),
+        (Table(lhs), Table(rhs)) => values_eq_table(heap, lhs, rhs, depth),
+
+        // exact type match -> reference eq
+        (Function(lhs), Function(rhs)) => Some(lhs == rhs),
+        (ClosureProto(lhs), ClosureProto(rhs)) => Some(lhs == rhs),
+        (Closure(lhs), Closure(rhs)) => Some(lhs == rhs),
+        (HostFunction(lhs), HostFunction(rhs)) => Some(lhs == rhs),
+        (ModuleProto(lhs), ModuleProto(rhs)) => Some(lhs == rhs),
+        (NativeModuleProto(lhs), NativeModuleProto(rhs)) => Some(lhs == rhs),
+        (ImportProto(lhs), ImportProto(rhs)) => Some(lhs == rhs),
+        (Extern(lhs), Extern(rhs)) => Some(lhs == rhs),
+
+        // type mismatch -> always false
+        _ => Some(false),
+    }
+}
+
+#[cold]
+fn values_eq_list(heap: &Heap, lhs_id: Id<List>, rhs_id: Id<List>, depth: usize) -> Option<bool> {
+    if depth >= MAX_TRAVERSAL_DEPTH {
+        return None;
+    }
+
+    let lhs_items = &heap.get(lhs_id).items;
+    let rhs_items = &heap.get(rhs_id).items;
+    if lhs_items.len() != rhs_items.len() {
+        return Some(false);
+    }
+
+    for (&lhs_item, &rhs_item) in lhs_items.iter().zip(rhs_items.iter()) {
+        if !values_eq_depth(heap, lhs_item, rhs_item, depth + 1)? {
+            return Some(false);
+        }
+    }
+
+    Some(true)
+}
+
+#[cold]
+fn values_eq_table(
+    heap: &Heap,
+    lhs_id: Id<Table>,
+    rhs_id: Id<Table>,
+    depth: usize,
+) -> Option<bool> {
+    if depth >= MAX_TRAVERSAL_DEPTH {
+        return None;
+    }
+
+    let lhs_table = heap.get(lhs_id);
+    let rhs_table = heap.get(rhs_id);
+    if lhs_table.len() != rhs_table.len() {
+        return Some(false);
+    }
+
+    for &(key_id, lhs_val) in &lhs_table.kv {
+        let Some(rhs_val) = rhs_table.get_raw(heap, key_id) else {
+            return Some(false);
+        };
+        if !values_eq_depth(heap, lhs_val, rhs_val, depth + 1)? {
+            return Some(false);
+        }
+    }
+
+    Some(true)
 }
 
 pub mod closure;

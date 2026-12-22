@@ -1,0 +1,15 @@
+---
+source: src/vm/tests.rs
+expression: snapshot
+---
+SOURCE
+//module
+let sum = 0
+for v in [1, 2, 3] {
+  if v == 2 { continue }
+  sum += v
+}
+sum
+
+OK
+Int(4)

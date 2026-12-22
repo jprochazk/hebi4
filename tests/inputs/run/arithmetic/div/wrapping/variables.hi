@@ -1,0 +1,3 @@
+let min = -9223372036854775807 - 1
+let neg_one = -1
+min / neg_one

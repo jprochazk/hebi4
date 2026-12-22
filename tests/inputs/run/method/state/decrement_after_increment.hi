@@ -1,0 +1,17 @@
+fn Counter() {
+  let state = {v: 0}
+  let inc = fn() {
+    state.v += 1
+  }
+  let dec = fn() {
+    state.v -= 1
+  }
+  state.inc = inc
+  state.dec = dec
+  return state
+}
+
+let c = Counter()
+c.inc()
+c.dec()
+c.v

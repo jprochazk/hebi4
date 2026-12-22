@@ -1,0 +1,5 @@
+//module
+let list = [1, 2]
+for v in list {
+  append(list, 3)
+}

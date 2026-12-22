@@ -1,0 +1,12 @@
+---
+source: src/vm/tests.rs
+expression: snapshot
+---
+SOURCE
+//module
+let iter = list_iter(["hello", "world"])
+iter()
+iter()
+
+OK
+"world"

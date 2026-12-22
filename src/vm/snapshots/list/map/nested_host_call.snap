@@ -1,0 +1,17 @@
+---
+source: src/vm/tests.rs
+expression: snapshot
+---
+SOURCE
+do {
+map([[1, 2], [3, 4]], fn(row) { map(row, print) })
+}
+
+OK
+[[Nil, Nil], [Nil, Nil]]
+
+STDOUT
+1
+2
+3
+4

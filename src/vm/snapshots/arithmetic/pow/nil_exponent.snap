@@ -1,0 +1,11 @@
+---
+source: src/vm/tests.rs
+expression: snapshot
+---
+SOURCE
+do {
+try(fn() { pow(2, nil) })
+}
+
+OK
+"error (16..27): mismatched type, expected Int|Float got Nil"

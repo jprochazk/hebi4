@@ -1,0 +1,24 @@
+---
+source: src/vm/tests.rs
+expression: snapshot
+---
+SOURCE
+do {
+to_float(nil)
+}
+
+ERROR
+cannot convert value to float
+2 |  to_float(nil)
+  |  ^^^^^^^^^^^^^
+
+
+DISASM:
+
+.fn @main
+  params 0
+  stack 2
+  .code
+  0  lnil r1
+  1  call r0, to_float
+  2  ret

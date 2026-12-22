@@ -1,0 +1,3 @@
+let list_cycle = []
+append(list_cycle, list_cycle)
+try(fn() { list_cycle != list_cycle })

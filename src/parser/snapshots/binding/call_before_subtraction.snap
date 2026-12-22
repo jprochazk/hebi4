@@ -1,0 +1,39 @@
+---
+source: src/parser/tests.rs
+expression: snapshot
+---
+SOURCE
+//parse
+
+let high = len(arr) - 1
+
+OK
+Root(
+    [
+        Var(
+            Ident(
+                "high",
+            ),
+            Infix(
+                Sub,
+                Call(
+                    GetVar(
+                        Ident(
+                            "len",
+                        ),
+                    ),
+                    [
+                        GetVar(
+                            Ident(
+                                "arr",
+                            ),
+                        ),
+                    ],
+                ),
+                Int32(
+                    1,
+                ),
+            ),
+        ),
+    ],
+)

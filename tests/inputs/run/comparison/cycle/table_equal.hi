@@ -1,0 +1,3 @@
+let table_cycle = {}
+table_cycle.self = table_cycle
+try(fn() { table_cycle == table_cycle })

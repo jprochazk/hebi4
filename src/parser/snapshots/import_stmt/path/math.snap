@@ -1,0 +1,22 @@
+---
+source: src/parser/tests.rs
+expression: snapshot
+---
+SOURCE
+//parse
+
+import math from "std/math"
+
+OK
+Root(
+    [
+        ImportBare(
+            Str(
+                "std/math",
+            ),
+            Ident(
+                "math",
+            ),
+        ),
+    ],
+)

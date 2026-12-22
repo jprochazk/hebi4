@@ -1,0 +1,5 @@
+let count = 0
+while (count < 2 or count == 2) and count < 2 {
+  count += 1
+}
+count

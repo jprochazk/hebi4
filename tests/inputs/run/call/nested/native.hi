@@ -1,0 +1,7 @@
+//module
+fn leaf() { "ok" }
+fn inner() { try(leaf) }
+fn middle() { try(inner) }
+fn outer() { try(middle) }
+
+outer()

@@ -1,0 +1,18 @@
+---
+source: src/vm/tests.rs
+expression: snapshot
+---
+SOURCE
+//module
+fn main() {
+  fn outer() {
+    fn inner() { outer }
+    inner()
+  }
+  outer()
+}
+
+main()
+
+OK
+Closure { name: "outer", .. }

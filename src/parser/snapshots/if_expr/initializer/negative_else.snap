@@ -1,0 +1,46 @@
+---
+source: src/parser/tests.rs
+expression: snapshot
+---
+SOURCE
+//parse
+
+let simple =
+  if true { 0 } else { -1 }
+
+OK
+Root(
+    [
+        Var(
+            Ident(
+                "simple",
+            ),
+            IfSimple(
+                Bool(
+                    true,
+                ),
+                Some(
+                    Block(
+                        [
+                            StmtExpr(
+                                Prefix(
+                                    Minus,
+                                    Int32(
+                                        1,
+                                    ),
+                                ),
+                            ),
+                        ],
+                    ),
+                ),
+                [
+                    StmtExpr(
+                        Int32(
+                            0,
+                        ),
+                    ),
+                ],
+            ),
+        ),
+    ],
+)

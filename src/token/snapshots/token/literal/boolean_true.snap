@@ -1,0 +1,13 @@
+---
+source: src/token/tests.rs
+expression: snapshot
+---
+SOURCE
+//tokenize
+
+true
+
+TOKENS
+[
+    True("true", 12..16),
+]

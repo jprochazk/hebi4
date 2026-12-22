@@ -1,0 +1,12 @@
+---
+source: src/vm/tests.rs
+expression: snapshot
+---
+SOURCE
+do {
+let neg_one = -1
+do { (-9223372036854775807 - 1) / neg_one }
+}
+
+OK
+Int(-9223372036854775808)

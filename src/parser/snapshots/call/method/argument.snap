@@ -1,0 +1,35 @@
+---
+source: src/parser/tests.rs
+expression: snapshot
+---
+SOURCE
+//parse
+
+http.serve(svc)
+
+OK
+Root(
+    [
+        StmtExpr(
+            Call(
+                GetField(
+                    GetVar(
+                        Ident(
+                            "http",
+                        ),
+                    ),
+                    Ident(
+                        "serve",
+                    ),
+                ),
+                [
+                    GetVar(
+                        Ident(
+                            "svc",
+                        ),
+                    ),
+                ],
+            ),
+        ),
+    ],
+)

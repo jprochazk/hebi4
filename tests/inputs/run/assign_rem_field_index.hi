@@ -1,6 +1,0 @@
-let t = { a: 10 }
-t.a %= 3
-let l = [10]
-l[0] %= 3
-let out = [t.a, l[0]]
-out

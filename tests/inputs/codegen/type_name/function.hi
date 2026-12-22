@@ -1,0 +1,2 @@
+fn f() {}
+type_name(f)

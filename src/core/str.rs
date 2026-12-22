@@ -52,17 +52,15 @@ pub fn split_at<'a>(
 
     let (first, last) = match str_ref.as_str().split_at_checked(at) {
         Some((head, tail)) => (head.to_owned(), tail.to_owned()),
-        None => return Err(error("index out of bounds")),
+        None => return Err(error("index is not a char boundary")),
     };
 
     let first = Str::new(cx, first);
     let last = Str::new(cx, last);
     let out = List::new_zeroed(cx, 2);
-    out.as_mut(cx)
-        .set(0, first.into())
+    out.set(cx, 0, first.into())
         .expect("index 0 is within bounds");
-    out.as_mut(cx)
-        .set(1, last.into())
+    out.set(cx, 1, last.into())
         .expect("index 1 is within bounds");
 
     Ok(out)
@@ -100,7 +98,7 @@ pub fn split<'a>(
     let by_len = by.as_ref(cx).len();
 
     if by_len == 0 {
-        out.as_mut(cx).push(text.into());
+        out.push(cx, text.into());
         return out;
     }
 
@@ -118,7 +116,7 @@ pub fn split<'a>(
         if matches {
             let segment = text.as_ref(cx).as_str()[start..index].to_owned();
             let seg = Str::new_in(cx, &mut seg_slot, segment);
-            out.as_mut(cx).push(seg.into());
+            out.push(cx, seg.into());
 
             start = index + by_len;
             index = start;
@@ -129,7 +127,7 @@ pub fn split<'a>(
 
     let segment = text.as_ref(cx).as_str()[start..len].to_owned();
     let seg = Str::new_in(cx, &mut seg_slot, segment);
-    out.as_mut(cx).push(seg.into());
+    out.push(cx, seg.into());
 
     out
 }
@@ -151,7 +149,7 @@ pub fn lines<'a>(cx: &mut Context<'a>, text: Local<'a, Str>) -> Local<'a, List> 
                 false
             } else {
                 let line = Str::new_in(cx, &mut line_slot, segment);
-                out.as_mut(cx).push(line.into());
+                out.push(cx, line.into());
                 start = index + 1;
                 index += 1;
                 true

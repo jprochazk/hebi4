@@ -1,0 +1,5 @@
+//module
+let iter = list_iter([1])
+iter()
+iter()
+iter()

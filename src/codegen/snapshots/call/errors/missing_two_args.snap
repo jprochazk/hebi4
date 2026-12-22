@@ -1,0 +1,13 @@
+---
+source: src/codegen/tests.rs
+expression: snapshot
+---
+SOURCE
+//module
+fn f(a, b, c) { }
+f(0)
+
+ERROR
+invalid number of arguments, expected 3 but got 1
+3 |  f(0)
+  |  ^^^^

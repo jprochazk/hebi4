@@ -1,0 +1,24 @@
+---
+source: src/vm/tests.rs
+expression: snapshot
+---
+SOURCE
+do {
+fn counter() {
+  let n = 0
+
+  return (fn() {
+    let v = n
+    n += 1
+    v
+  })
+}
+
+let c = counter()
+let first = c()
+c()
+first
+}
+
+OK
+Int(0)

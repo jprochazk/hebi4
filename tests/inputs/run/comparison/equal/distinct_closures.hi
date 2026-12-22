@@ -1,0 +1,8 @@
+fn make() {
+  let inner = fn() {}
+  inner
+}
+let first = make()
+let second = make()
+let results = [first == first, first == second, first != second]
+results

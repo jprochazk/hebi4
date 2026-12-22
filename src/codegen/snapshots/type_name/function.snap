@@ -1,0 +1,28 @@
+---
+source: src/codegen/tests.rs
+expression: snapshot
+---
+SOURCE
+do {
+fn f() {}
+type_name(f)
+}
+
+OK
+.fn @main
+  params 0
+  stack 4
+  .locals
+    f = r1
+  .code
+  0  lclosure r1, l0   ; f, uv=0
+  1  mov r3, r1
+  2  call r2, type_name
+  3  retv r2
+
+.fn f
+  params 0
+  stack 1
+  .code
+  0  lnil r0
+  1  ret

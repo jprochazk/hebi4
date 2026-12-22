@@ -1,0 +1,13 @@
+---
+source: src/token/tests.rs
+expression: snapshot
+---
+SOURCE
+//tokenize
+
+"\n"
+
+TOKENS
+[
+    String("\"\\n\"", 12..16),
+]

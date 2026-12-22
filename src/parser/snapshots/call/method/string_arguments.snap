@@ -1,0 +1,36 @@
+---
+source: src/parser/tests.rs
+expression: snapshot
+---
+SOURCE
+//parse
+
+res.header("key", "value")
+
+OK
+Root(
+    [
+        StmtExpr(
+            Call(
+                GetField(
+                    GetVar(
+                        Ident(
+                            "res",
+                        ),
+                    ),
+                    Ident(
+                        "header",
+                    ),
+                ),
+                [
+                    Str(
+                        "key",
+                    ),
+                    Str(
+                        "value",
+                    ),
+                ],
+            ),
+        ),
+    ],
+)

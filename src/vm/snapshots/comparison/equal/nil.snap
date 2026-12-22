@@ -1,0 +1,13 @@
+---
+source: src/vm/tests.rs
+expression: snapshot
+---
+SOURCE
+do {
+let a = nil
+let b = nil
+a == b
+}
+
+OK
+Bool(true)

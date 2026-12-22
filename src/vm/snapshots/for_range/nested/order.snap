@@ -1,0 +1,17 @@
+---
+source: src/vm/tests.rs
+expression: snapshot
+---
+SOURCE
+do {
+let result = []
+for i in 0..2 {
+  for j in 0..2 {
+    append(result, i * 10 + j)
+  }
+}
+result
+}
+
+OK
+[Int(0), Int(1), Int(10), Int(11)]

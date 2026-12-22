@@ -1,0 +1,7 @@
+let start = 2
+let end = 5
+let sum = 0
+for i in start..end {
+  sum += i
+}
+sum

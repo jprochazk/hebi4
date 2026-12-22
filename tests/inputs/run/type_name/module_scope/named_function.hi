@@ -1,0 +1,3 @@
+//module
+fn f() {}
+type_name(f)

@@ -61,6 +61,24 @@ const _: () = assert!(
     "only little-endian architectures are supported"
 );
 
+#[cfg(all(test, not(miri)))]
+fn snapshot_settings(path: &std::path::Path) -> insta::Settings {
+    let inputs = path
+        .ancestors()
+        .find(|dir| dir.ends_with("tests/inputs"))
+        .expect("fixture must be under tests/inputs");
+    let relative = path.strip_prefix(inputs).unwrap();
+
+    // Each stage has its own snapshot directory, so skip the suite name.
+    let mut directory = std::path::PathBuf::from("snapshots");
+    directory.extend(relative.parent().unwrap().iter().skip(1));
+
+    let mut settings = insta::Settings::clone_current();
+    settings.set_snapshot_path(directory);
+    settings.set_prepend_module_to_snapshot(false);
+    settings
+}
+
 #[cfg(test)]
 pub(crate) fn panic_message(payload: Box<dyn std::any::Any + Send>) -> String {
     if let Some(msg) = payload.downcast_ref::<&str>() {

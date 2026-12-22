@@ -1,0 +1,27 @@
+---
+source: src/parser/tests.rs
+expression: snapshot
+---
+SOURCE
+//parse
+
+import foo "module"
+
+OK
+Root(
+    [
+        ImportBare(
+            Str(
+                "foo",
+            ),
+            Ident(
+                "foo",
+            ),
+        ),
+        StmtExpr(
+            Str(
+                "module",
+            ),
+        ),
+    ],
+)

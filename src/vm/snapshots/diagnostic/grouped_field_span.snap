@@ -1,0 +1,24 @@
+---
+source: src/vm/tests.rs
+expression: snapshot
+---
+SOURCE
+do {
+(-1).b
+}
+
+ERROR
+not a table or module
+2 |  (-1).b
+  |  ^^^^^^
+
+
+DISASM:
+
+.fn @main
+  params 0
+  stack 1
+  .code
+  0  lsmi r0, -1
+  1  lkeyc r0, r0, "b"
+  2  ret

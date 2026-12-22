@@ -1,7 +1,0 @@
-let x = 1
-let y = 0
-let z = nil
-
-if x { return 1 }
-if y { return 2 }
-if z { return 3 }

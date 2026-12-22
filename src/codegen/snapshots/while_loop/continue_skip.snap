@@ -1,0 +1,38 @@
+---
+source: src/codegen/tests.rs
+expression: snapshot
+---
+SOURCE
+do {
+//
+let i = 0
+while i < 2 {
+  i += 1
+  if i == 1 { continue }
+  print(i)
+}
+}
+
+OK
+.fn @main
+  params 0
+  stack 4
+  .locals
+    i = r1
+  .code
+   0  lsmi r1, 0
+  .L0:
+   1  lsmi r3, 2
+   2  islt r1, r3
+   3  jmp .L2
+   4  add r1, r1, 1
+   5  iseqi r1, 1
+   6  jmp .L1
+   7  jmp .L0
+  .L1:
+   8  mov r3, r1
+   9  call r2, print
+  10  jmp .L0
+  .L2:
+  11  lnil r0
+  12  ret

@@ -1,0 +1,11 @@
+---
+source: src/vm/tests.rs
+expression: snapshot
+---
+SOURCE
+do {
+substr("hello", 2, 100)
+}
+
+OK
+"llo"

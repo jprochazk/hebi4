@@ -1,0 +1,167 @@
+---
+source: src/parser/tests.rs
+expression: snapshot
+---
+SOURCE
+//parse
+
+fn find(arr, target, low, high) {
+  loop {
+    if low > high { break }
+    let mid = (low + high) / 2
+    if arr[mid] == target { return mid }
+    low = mid + 1
+  }
+  return -1
+}
+
+OK
+Root(
+    [
+        FuncDecl(
+            Ident(
+                "find",
+            ),
+            Block(
+                [
+                    Loop(
+                        [
+                            StmtExpr(
+                                IfSimple(
+                                    Infix(
+                                        Gt,
+                                        GetVar(
+                                            Ident(
+                                                "low",
+                                            ),
+                                        ),
+                                        GetVar(
+                                            Ident(
+                                                "high",
+                                            ),
+                                        ),
+                                    ),
+                                    None,
+                                    [
+                                        StmtExpr(
+                                            Break,
+                                        ),
+                                    ],
+                                ),
+                            ),
+                            Var(
+                                Ident(
+                                    "mid",
+                                ),
+                                Infix(
+                                    Div,
+                                    Infix(
+                                        Add,
+                                        GetVar(
+                                            Ident(
+                                                "low",
+                                            ),
+                                        ),
+                                        GetVar(
+                                            Ident(
+                                                "high",
+                                            ),
+                                        ),
+                                    ),
+                                    Int32(
+                                        2,
+                                    ),
+                                ),
+                            ),
+                            StmtExpr(
+                                IfSimple(
+                                    Infix(
+                                        Eq,
+                                        GetIndex(
+                                            GetVar(
+                                                Ident(
+                                                    "arr",
+                                                ),
+                                            ),
+                                            GetVar(
+                                                Ident(
+                                                    "mid",
+                                                ),
+                                            ),
+                                        ),
+                                        GetVar(
+                                            Ident(
+                                                "target",
+                                            ),
+                                        ),
+                                    ),
+                                    None,
+                                    [
+                                        StmtExpr(
+                                            Return(
+                                                Some(
+                                                    GetVar(
+                                                        Ident(
+                                                            "mid",
+                                                        ),
+                                                    ),
+                                                ),
+                                            ),
+                                        ),
+                                    ],
+                                ),
+                            ),
+                            StmtExpr(
+                                SetVar(
+                                    None,
+                                    GetVar(
+                                        Ident(
+                                            "low",
+                                        ),
+                                    ),
+                                    Infix(
+                                        Add,
+                                        GetVar(
+                                            Ident(
+                                                "mid",
+                                            ),
+                                        ),
+                                        Int32(
+                                            1,
+                                        ),
+                                    ),
+                                ),
+                            ),
+                        ],
+                    ),
+                    StmtExpr(
+                        Return(
+                            Some(
+                                Prefix(
+                                    Minus,
+                                    Int32(
+                                        1,
+                                    ),
+                                ),
+                            ),
+                        ),
+                    ),
+                ],
+            ),
+            [
+                Ident(
+                    "arr",
+                ),
+                Ident(
+                    "target",
+                ),
+                Ident(
+                    "low",
+                ),
+                Ident(
+                    "high",
+                ),
+            ],
+        ),
+    ],
+)
